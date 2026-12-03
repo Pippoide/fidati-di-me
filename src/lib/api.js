@@ -92,23 +92,40 @@ let orgProgressCb = () => {};
 // ── Riorganizza e Cronologia: dati di esempio ──
 const SUB = { work: '02_Lavorazione', images: '01_Asset/Immagini', logos: '01_Asset/Loghi', digital: '03_Export/Digitale', print: '03_Export/Stampa', brief: '00_Brief', archive: '99_Archivio', other: '01_Asset/Altro' };
 const mockClusterData = [
-  { id: 'c1', client: 'Il Bivio', project: 'Totebag', confidence: 100, reasons: ['File collegati fra loro (InDesign, Illustrator, After Effects, Premiere)', 'Cartella di progetto “Totebag”', 'Cliente dalla cartella “Il Bivio”'],
-    files: [['totebag_v2.indd', 'work', true], ['foto_piccione.jpg', 'work', true], ['Links/texture-carta.png', 'work', true], ['totebag_v1.indd', 'archive'], ['brief cliente.docx', 'brief'], ['Export/totebag_def.pdf', 'print']] },
-  { id: 'c2', client: 'Arianne e Bea', project: 'Capsules', confidence: 80, reasons: ['Nomi dei file simili', 'Cliente già presente: “Arianne e Bea”', 'Progetto già presente'],
-    files: [['arianne_capsules_post1.png', 'images'], ['arianne_capsules_post2.png', 'images']] },
-  { id: 'c3', client: '', project: 'Brochure', confidence: 45, reasons: ['Cartella pacchetto (Links / Document fonts)', 'Cliente non riconosciuto'], files: [['Brochure Folder', 'work']], dir: true },
-  { id: 'c4', client: 'Bivio', project: 'Logo', confidence: 35, reasons: ['Cliente dedotto dal nome'], files: [['bivio_logo.svg', 'logos']] },
-  { id: 'c5', client: '', project: '', confidence: 0, reasons: ['Cliente non riconosciuto', 'Progetto non riconosciuto'], files: [['IMG_1234.jpg', 'images']] },
+  { id: 'c1', client: 'Disney+', series: 'Loki', project: 'Promonuovastagione', code: 'Dplus', confidence: 100, reasons: ['Nome secondo la nomenclatura (Dplus → Disney+)', 'Film/serie “Loki”'],
+    files: [['Dplus_Loki_Promonuovastagione_Pt1_V1.png', 'digital'], ['Dplus_Loki_Promonuovastagione_Pt2_V1.png', 'digital'], ['Dplus_Loki_Promonuovastagione_V2.psd', 'work'], ['Dplus_Loki_Promonuovastagione_V1.psd', 'archive']] },
+  { id: 'c2', client: 'Disney', series: 'Oceania2', project: 'Thumb', code: 'DisneyIT', confidence: 90, reasons: ['Nome secondo la nomenclatura (DisneyIT → Disney)', 'Film/serie “Oceania2”'],
+    files: [['DisneyIT_Oceania2_Thumb_9x16_V1.jpg', 'digital'], ['DisneyIT_Oceania2_Thumb_1x1_V1.jpg', 'digital'], ['DisneyIT_Oceania2_Thumb_16x9_V1.jpg', 'digital']] },
+  { id: 'c3', client: 'Disney', series: 'Marvel', project: 'Vision Quest ep03', code: 'DisneyIT', confidence: 80, reasons: ['Rubrica: Marvel → Disney', 'Cartella di progetto “Vision Quest ep03”'],
+    files: [['poster.psd', 'work'], ['sfondo.jpg', 'images']] },
+  { id: 'c4', client: 'Il Bivio', series: '', project: 'Totebag', code: 'IlBivio', confidence: 100, reasons: ['File collegati fra loro (InDesign, Illustrator, After Effects, Premiere)', 'Cartella di progetto “Totebag”'],
+    files: [['totebag_v2.indd', 'work', true], ['foto_piccione.jpg', 'work', true], ['brief cliente.docx', 'brief']] },
+  { id: 'c5', client: '', series: '', project: '', confidence: 0, reasons: ['Cliente non riconosciuto', 'Progetto non riconosciuto'], files: [['IMG_1234.jpg', 'images']] },
 ];
-const mockPreview = (c, client = c.client, project = c.project) => ({
-  id: c.id, client, project, confidence: c.confidence, reasons: c.reasons,
+const sq = (t) => (t || '').replace(/[^\p{L}\p{N}]+/gu, '').replace(/^./, (x) => x.toUpperCase());
+const mockPreview = (c, client = c.client, series = c.series, project = c.project) => ({
+  id: c.id, client, series, project, confidence: c.confidence, reasons: c.reasons,
   size: c.files.length * 4.2 * MB, count: c.files.length, hasLinks: c.files.some((f) => f[2]), hasPackage: !!c.dir, error: null,
-  items: c.files.map(([rel, sub, linked]) => ({
-    from: `/Users/tu/Desktop/${rel}`, name: rel.split('/').pop(), kind: c.dir ? 'dir' : 'file', size: 4.2 * MB, sub, linked: !!linked,
-    to: client && project ? `${client}/2026-11_${project.replace(/ /g, '_')}/${SUB[sub]}/${linked ? 'Totebag_v02/' : ''}${c.dir ? rel : `${client}_${project}_${rel.split('/').pop()}`.replace(/ /g, '_')}` : null,
-    renamed: !c.dir,
-  })),
+  items: c.files.map(([rel, sub, linked]) => {
+    const name = rel.split('/').pop();
+    const ext = name.slice(name.lastIndexOf('.'));
+    const v = (name.match(/_?v(\d+)\./i) || [])[1] || 1;
+    const dir = series ? `${client}/${series}/${project.replace(/ /g, '_')}` : `${client}/2026-12_${project.replace(/ /g, '_')}`;
+    const newName = [c.code || sq(client), sq(series), sq(project), `V${v}`].filter(Boolean).join('_') + ext;
+    return {
+      from: `/Users/tu/Desktop/${rel}`, name, kind: c.dir ? 'dir' : 'file', size: 4.2 * MB, sub, linked: !!linked,
+      to: client && project ? `${dir}/${SUB[sub]}/${newName}` : null,
+      renamed: newName !== name,
+    };
+  }),
 });
+let mockRubrica = [
+  { id: 'leg-dplus', cliente: 'Disney+', codice: 'Dplus', serie: '', parole: ['Disney+', 'Disney Plus'], origine: 'legenda' },
+  { id: 'leg-disneyit', cliente: 'Disney', codice: 'DisneyIT', serie: '', parole: ['Disney', 'Disney Corporate'], origine: 'legenda' },
+  { id: 'leg-uni', cliente: 'Universal', codice: 'Uni', serie: '', parole: ['Universal'], origine: 'legenda' },
+  { id: 'v1', cliente: 'Disney', codice: '', serie: 'Marvel', parole: ['Marvel', 'Vision Quest'], origine: 'tu' },
+  { id: 'v2', cliente: 'Disney+', codice: '', serie: 'Only Murders In The Building', parole: ['OMITB'], origine: 'imparato' },
+];
 const day = 864e5;
 let mockLog = {
   riorganizza: [
@@ -181,10 +198,22 @@ const mock = {
       await wait(110);
       orgProgressCb({ phase: i < 6 ? 'scan' : 'links', done: i, total: 8, current: '/Users/tu/Desktop/esempio' });
     }
-    return { source: source || '/Users/tu', dest: '/Users/tu/Documents/Clienti', stats: { files: 11, packages: 1, linkGroups: 1, skipped: 1, truncated: false }, adobeOpen: [], clusters: mockClusterData.map((c) => mockPreview(c)) };
+    return { source: source || '/Users/tu', dest: '/Users/tu/Documents/Clienti', stats: { files: 13, packages: 0, linkGroups: 1, skipped: 1, truncated: false }, adobeOpen: [], clusters: mockClusterData.map((c) => mockPreview(c)) };
   },
-  async orgPreview(id, client, project) {
-    return mockPreview(mockClusterData.find((c) => c.id === id), client, project);
+  async orgPreview(id, client, series, project) {
+    return mockPreview(mockClusterData.find((c) => c.id === id), client, series, project);
+  },
+  async rubList() {
+    return mockRubrica;
+  },
+  async rubPut(v) {
+    const voce = { codice: '', serie: '', origine: 'tu', ...v, id: v.id || `v${Date.now()}`, parole: Array.isArray(v.parole) ? v.parole : String(v.parole || '').split(',').map((p) => p.trim()).filter(Boolean) };
+    mockRubrica = [...mockRubrica.filter((x) => x.id !== voce.id), voce];
+    return mockRubrica;
+  },
+  async rubRemove(id) {
+    mockRubrica = mockRubrica.filter((x) => x.id !== id);
+    return mockRubrica;
   },
   async orgApply(jobs) {
     await wait(700);

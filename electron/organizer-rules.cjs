@@ -3,8 +3,12 @@
  * Regole di "Riorganizza": struttura delle cartelle, tipi di file e parole chiave.
  * È il file da toccare per cambiare dove finisce cosa.
  *
- * Struttura (B): Clienti / <Cliente> / <AAAA-MM_Progetto> / …
+ * Struttura: Clienti / <Cliente> / <Film o serie> / <Lavorazione> / …
+ *   senza film/serie: Clienti / <Cliente> / <AAAA-MM_Lavorazione> / …
  */
+
+/** dentro un film/serie le lavorazioni hanno la data davanti (2026-12_Promo)? */
+const DATE_PREFIX_IN_SERIES = false;
 
 /** sottocartelle di ogni progetto */
 const DIRS = {
@@ -46,7 +50,7 @@ const words = (s) => new Set(s.split(' '));
 /** parole nel nome (o nella cartella) che indicano dove va un file */
 const WORDS = {
   export: words(
-    'export esportato esportati def definitivo definitivi final finale finali web social post story stories banner ig instagram fb facebook linkedin mockup preview anteprima render renders out output lowres hd',
+    'export esportato esportati def definitivo definitivi final finale finali web social post story stories banner ig instagram fb facebook tt tiktok thumb thumbnail carousel carosello 1x1 9x16 16x9 4x5 linkedin mockup preview anteprima render renders out output lowres hd',
   ),
   print: words('stampa print tipografia tipografico cmyk abbondanza bleed crocini pdfx x1a x4'),
   brief: words('brief preventivo offerta contratto fattura ordine riferimenti reference references ref moodboard specifiche note testi'),
@@ -98,6 +102,7 @@ const SKIP_DIR_EXT = new Set([
 const DEFAULT_THRESHOLD = 70;
 
 module.exports = {
+  DATE_PREFIX_IN_SERIES,
   DIRS,
   EXT,
   LINKERS,

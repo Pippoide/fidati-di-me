@@ -34,10 +34,23 @@ const Badge = ({ children, tone = 'muted' }) => (
 export default function ProjectCard({ card, threshold, mode = 'select', checked, disabled, onToggle, onRename, onAssign }) {
   const [open, setOpen] = useState(false);
   const [client, setClient] = useState(card.client);
+  const [series, setSeries] = useState(card.series || '');
   const [project, setProject] = useState(card.project);
   const commit = () => {
-    if (client !== card.client || project !== card.project) onRename(card.id, client, project);
+    if (client !== card.client || series !== (card.series || '') || project !== card.project) onRename(card.id, client, series, project);
   };
+  const field = (label, value, set, width, placeholder = label) => (
+    <input
+      className={`${width} rounded-md border border-line bg-raised px-2 py-1 text-[13px] placeholder:text-muted/70 focus:border-text/60 focus:outline-none`}
+      placeholder={placeholder}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => set(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      aria-label={label}
+    />
+  );
   const ready = client.trim() && project.trim();
   const first = card.items[0];
 
@@ -56,27 +69,11 @@ export default function ProjectCard({ card, threshold, mode = 'select', checked,
         )}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              className="w-40 rounded-md border border-line bg-raised px-2 py-1 text-[13px] placeholder:text-muted/70 focus:border-text/60 focus:outline-none"
-              placeholder="Cliente"
-              value={client}
-              disabled={disabled}
-              onChange={(e) => setClient(e.target.value)}
-              onBlur={commit}
-              onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-              aria-label="Cliente"
-            />
+            {field('Cliente', client, setClient, 'w-36')}
             <span className="text-muted">›</span>
-            <input
-              className="w-48 rounded-md border border-line bg-raised px-2 py-1 text-[13px] placeholder:text-muted/70 focus:border-text/60 focus:outline-none"
-              placeholder="Progetto"
-              value={project}
-              disabled={disabled}
-              onChange={(e) => setProject(e.target.value)}
-              onBlur={commit}
-              onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-              aria-label="Progetto"
-            />
+            {field('Film o serie', series, setSeries, 'w-44', 'Film/serie (facoltativo)')}
+            <span className="text-muted">›</span>
+            {field('Lavorazione', project, setProject, 'w-48')}
             {card.hasLinks && <Badge>Collegati</Badge>}
             {card.hasPackage && <Badge>Pacchetto</Badge>}
             {card.edited && <Badge tone="caution">Scelto da te</Badge>}
@@ -111,7 +108,7 @@ export default function ProjectCard({ card, threshold, mode = 'select', checked,
           <button
             className="flex-none self-center rounded-lg bg-text px-3 py-1.5 text-[12px] font-semibold text-ink hover:brightness-90 disabled:opacity-40"
             disabled={disabled || !ready}
-            onClick={() => onAssign(card.id, client, project)}
+            onClick={() => onAssign(card.id, client, series, project)}
           >
             Sposta
           </button>

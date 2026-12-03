@@ -317,14 +317,14 @@ const dev = (p) => fs.lstatSync(p).dev;
     const proj = path.join(dest, 'Bivio');
     const [projDir] = fs.readdirSync(proj);
     assert.ok(/^\d{4}-\d{2}_Totebag$/.test(projDir));
-    const group = path.join(proj, projDir, '02_Lavorazione', 'Bivio_Totebag_v02');
-    assert.ok(fs.existsSync(path.join(group, 'Bivio_Totebag_v02.indd')));
-    assert.ok(fs.existsSync(path.join(group, 'Links', 'Bivio_Totebag_texture_carta.png')), 'disposizione dei collegamenti conservata');
+    const group = path.join(proj, projDir, '02_Lavorazione', 'Bivio_Totebag_V2');
+    assert.ok(fs.existsSync(path.join(group, 'Bivio_Totebag_V2.indd')));
+    assert.ok(fs.existsSync(path.join(group, 'Links', 'Bivio_Totebag_Texturecarta_V1.png')), 'disposizione dei collegamenti conservata');
     const txt = fs.readFileSync(path.join(group, O.LINKS_TXT), 'utf8');
-    assert.ok(txt.includes('foto_piccione.jpg  →  Bivio_Totebag_foto_piccione.jpg'));
-    assert.ok(fs.existsSync(path.join(proj, projDir, '99_Archivio', 'Bivio_Totebag_v01.indd')));
+    assert.ok(txt.includes('foto_piccione.jpg  →  Bivio_Totebag_Fotopiccione_V1.jpg'));
+    assert.ok(fs.existsSync(path.join(proj, projDir, '99_Archivio', 'Bivio_Totebag_V1.indd')));
     assert.ok(
-      fs.existsSync(path.join(dest, 'Arianne e Bea', '2025-03_Capsules', '01_Asset', 'Immagini', 'Arianne_e_Bea_Capsules_post1.png')),
+      fs.existsSync(path.join(dest, 'Arianne e Bea', '2025-03_Capsules', '01_Asset', 'Immagini', 'ArianneeBea_Capsules_Post1_V1.png')),
     );
     assert.ok(fs.existsSync(path.join(src, 'IMG_1234.jpg')), 'i file da smistare restano dove sono');
     assert.ok(fs.existsSync(path.join(src, 'Bivio/Totebag/strano.xyz')));
@@ -335,7 +335,7 @@ const dev = (p) => fs.lstatSync(p).dev;
     const ids = j2.list()[0].entries.map((e) => e.id);
     assert.ok(ids.length >= 8);
     // un file modificato dopo lo spostamento chiede conferma
-    fs.appendFileSync(path.join(group, 'Bivio_Totebag_v02.indd'), 'modifica');
+    fs.appendFileSync(path.join(group, 'Bivio_Totebag_V2.indd'), 'modifica');
     const first = await j2.restore(ids);
     assert.ok(first.needsConfirm.some((i) => i.kind === 'modified'));
     const back = await j2.restore(ids, { force: true });
@@ -357,6 +357,96 @@ const dev = (p) => fs.lstatSync(p).dev;
       (await new Journal(log).load()).list()[0].entries.every((e) => e.state === 'restored'),
       true,
     );
+  }
+
+  // ── 8b. Cliente › Film/serie › Lavorazione: nomenclatura, rubrica, metadati ──
+  {
+    const O = require('./organizer.cjs');
+    const { Rubrica } = require('./rubrica.cjs');
+    const { Journal } = require('./journal.cjs');
+    const src = path.join(root, 'org2', 'Scrivania');
+    const dest = path.join(root, 'org2', 'Clienti');
+    const w = (rel, content = 'x'.repeat(100)) => {
+      const p = path.join(src, rel);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, content);
+      return p;
+    };
+    // nomenclatura del documento di lavoro
+    w('Dplus_Loki_Promonuovastagione_Pt1_V1.png');
+    w('Dplus_Loki_Promonuovastagione_Pt2_V1.png');
+    w('export/Dplus_Loki_Promonuovastagione_V2.psd');
+    w('Dplus_Loki_Promonuovastagione_V1.psd');
+    w('DisneyIT_Oceania2_Thumb_9x16_V1.jpg');
+    w('DisneyIT_Oceania2_Thumb_1x1_V1.jpg');
+    w('Uni_Horror_Smile2_Teaser_IG_V3.mp4');
+    // scritti male: "D+" e sigla del titolo
+    w('D+_OMITB_Locandina_V1.pdf');
+    // senza nomenclatura: li riconosce la rubrica (Vision Quest → Disney › Marvel)
+    w('Lavori/Vision Quest ep03/poster.psd');
+    w('Lavori/Vision Quest ep03/sfondo.jpg');
+    // nome anonimo, titolo nei metadati XMP
+    w(
+      'IMG_7781.jpg',
+      'JFIF <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Dplus_Loki_Keyart_V1</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>',
+    );
+    // serie già presente nella cartella Clienti
+    fs.mkdirSync(path.join(dest, 'Disney+', 'Loki', 'Trailer', '02_Lavorazione'), { recursive: true });
+
+    const rub = await new Rubrica(path.join(root, 'org2', 'rubrica.json')).load();
+    await rub.put({ cliente: 'Disney', serie: 'Marvel', parole: ['Vision Quest'] });
+    await rub.put({ cliente: 'Disney+', serie: 'Only Murders In The Building', parole: ['OMITB'] });
+    assert.ok(rub.list().some((v) => v.codice === 'Dplus' && v.cliente === 'Disney+'), 'legenda clienti caricata');
+
+    const orgCtx = { kind: 'external', root: path.join(root, 'org2'), home, exclude: [], cloudRoots: [], destRoot: dest };
+    const r = await O.analyze({ sources: [src], destRoot: dest, rubrica: rub.list(), isAllowed: (p) => (O.assertMovable(p, orgCtx), true) });
+    const find = (name) => r.clusters.find((c) => c.items.some((i) => i.name === name));
+    const show = (c) => c && `${c.client} › ${c.series} › ${c.project} (${c.confidence})`;
+
+    const loki = find('Dplus_Loki_Promonuovastagione_Pt1_V1.png');
+    assert.strictEqual(show(loki).split(' (')[0], 'Disney+ › Loki › Promonuovastagione');
+    assert.ok(loki.confidence >= 70);
+    assert.strictEqual(loki.items.length, 4, 'parti, versioni e cartelle diverse nello stesso progetto');
+    assert.strictEqual(loki.items.find((i) => i.name === 'Dplus_Loki_Promonuovastagione_V1.psd').sub, 'archive', 'V1 in 99_Archivio');
+    assert.strictEqual(show(find('DisneyIT_Oceania2_Thumb_9x16_V1.jpg')).split(' (')[0], 'Disney › Oceania2 › Thumb');
+    assert.strictEqual(show(find('Uni_Horror_Smile2_Teaser_IG_V3.mp4')).split(' (')[0], 'Universal Horror › Smile2 › Teaser');
+    const omitb = find('D+_OMITB_Locandina_V1.pdf');
+    assert.strictEqual(show(omitb).split(' (')[0], 'Disney+ › Only Murders In The Building › Locandina', 'D+ e OMITB dalla rubrica');
+    const vq = find('poster.psd');
+    assert.strictEqual(show(vq).split(' (')[0], 'Disney › Marvel › Vision Quest ep03', show(vq));
+    assert.ok(vq.confidence >= 70, show(vq));
+    assert.strictEqual(show(find('IMG_7781.jpg')).split(' (')[0], 'Disney+ › Loki › Keyart', 'titolo letto dai metadati');
+
+    const log = path.join(root, 'org2', 'log.jsonl');
+    const j = await new Journal(log).load();
+    const sid = await j.startSession({ kind: 'riorganizza', label: 'test', root: src });
+    const jobs = r.clusters.filter((c) => c.confidence >= 70).map((c) => ({ cluster: c, client: c.client, series: c.series, project: c.project }));
+    const res = await O.apply(jobs, {
+      destRoot: dest,
+      existing: r.existing,
+      rename: true,
+      journal: j,
+      sessionId: sid,
+      sources: [src],
+      assertMovable: (p) => O.assertMovable(p, orgCtx),
+    });
+    assert.strictEqual(res.failed.length, 0, JSON.stringify(res.failed));
+    const has = (rel) => assert.ok(fs.existsSync(path.join(dest, rel)), 'manca ' + rel);
+    has('Disney+/Loki/Promonuovastagione/03_Export/Digitale/Dplus_Loki_Promonuovastagione_Pt1_V1.png');
+    has('Disney+/Loki/Promonuovastagione/02_Lavorazione/Dplus_Loki_Promonuovastagione_V2.psd');
+    has('Disney+/Loki/Promonuovastagione/99_Archivio/Dplus_Loki_Promonuovastagione_V1.psd');
+    has('Disney/Oceania2/Thumb/03_Export/Digitale/DisneyIT_Oceania2_Thumb_9x16_V1.jpg');
+    has('Disney+/Only Murders In The Building/Locandina');
+    assert.ok(
+      fs.readdirSync(path.join(dest, 'Disney+/Only Murders In The Building/Locandina'), { recursive: true }).some((f) => /^Dplus_OMITB_Locandina_V1\.pdf$/.test(path.basename(f))),
+      'D+ corretto in Dplus, sigla del titolo mantenuta: ' + fs.readdirSync(path.join(dest, 'Disney+/Only Murders In The Building/Locandina'), { recursive: true }).join(','),
+    );
+    has('Disney/Marvel/Vision_Quest_ep03/02_Lavorazione');
+    has('Disney+/Loki/Trailer'); // la serie già presente si riusa
+
+    // la rubrica impara: la prossima volta "OMITB" e le serie nuove sono già note
+    await rub.learn({ cliente: 'Disney', serie: 'Oceania2', alias: [] });
+    assert.ok((await new Rubrica(path.join(root, 'org2', 'rubrica.json')).load()).list().some((v) => v.serie === 'Oceania2'));
   }
 
   // ── 9. Pulizia: dal Cestino alla cartella d'origine ─────────────────────
