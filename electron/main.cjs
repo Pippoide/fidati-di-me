@@ -9,6 +9,7 @@ const updater = require('./updater.cjs');
 const { Journal, trashWithLog } = require('./journal.cjs');
 const organizer = require('./organizer.cjs');
 const ORG = require('./organizer-rules.cjs');
+const { Rubrica } = require('./rubrica.cjs');
 
 const DEV = process.env.FIDATI_DEV === '1';
 app.setName('Fidati');
@@ -241,6 +242,22 @@ ipcMain.handle('log:reveal', async (_e, kind, entryId) => {
   if (p) shell.showItemInFolder(p);
 });
 
+// ── Rubrica (clienti, film/serie e sigle) ───────────────────────────────────
+let rubricaP = null;
+const getRubrica = () => (rubricaP ??= new Rubrica(path.join(app.getPath('userData'), 'rubrica.json')).load());
+
+ipcMain.handle('rub:list', async () => (await getRubrica()).list());
+ipcMain.handle('rub:put', async (_e, voce) => {
+  const r = await getRubrica();
+  await r.put(voce);
+  return r.list();
+});
+ipcMain.handle('rub:remove', async (_e, id) => {
+  const r = await getRubrica();
+  await r.remove(String(id));
+  return r.list();
+});
+
 // ── Riorganizza ──────────────────────────────────────────────────────────────
 let organizing = false;
 let org = null; // ultima analisi: { ctx, clusters: Map, existing, sessionId }
@@ -316,12 +333,12 @@ ipcMain.handle('org:pick-dest', async (_e, diskId) => {
 });
 
 /** cluster → dati per l'anteprima (con le destinazioni calcolate se cliente e progetto ci sono) */
-function previewOf(c, client, project) {
+function previewOf(c, client, series, project) {
   let moves = null;
   let error = null;
   if (client && project) {
     try {
-      moves = organizer.materialize(c, { client, project, destRoot: org.ctx.destRoot, existing: org.existing, rename: org.rename }).moves;
+      moves = organizer.materialize(c, { client, series, project, destRoot: org.ctx.destRoot, existing: org.existing, rename: org.rename }).moves;
     } catch (e) {
       error = e.message;
     }
@@ -329,6 +346,7 @@ function previewOf(c, client, project) {
   return {
     id: c.id,
     client,
+    series,
     project,
     confidence: c.confidence,
     reasons: c.reasons,
@@ -367,6 +385,7 @@ ipcMain.handle('org:analyze', async (_e, diskId, source) => {
     const skipTop = whole ? (disk.kind === 'system' ? new Set(['Library', 'Applications']) : new Set(['System Volume Information', '$RECYCLE.BIN', 'Backups.backupdb', 'lost+found'])) : new Set();
     const res = await organizer.analyze({
       sources: [src],
+      rubrica: (await getRubrica()).list(),
       destRoot: ctx.destRoot,
       exclude: ctx.exclude,
       dev: ctx.dev,
@@ -387,20 +406,20 @@ ipcMain.handle('org:analyze', async (_e, diskId, source) => {
       dest: ctx.destRoot,
       stats: res.stats,
       adobeOpen: await runningAdobeApps(),
-      clusters: res.clusters.map((c) => previewOf(c, c.client, c.project)),
+      clusters: res.clusters.map((c) => previewOf(c, c.client, c.series, c.project)),
     };
   } finally {
     organizing = false;
   }
 });
 
-ipcMain.handle('org:preview', (_e, id, client, project) => {
+ipcMain.handle('org:preview', (_e, id, client, series, project) => {
   const c = org && org.clusters.get(id);
   if (!c) throw new Error('Rifai l’analisi');
-  return previewOf(c, organizer.safeName(client), organizer.safeName(project));
+  return previewOf(c, organizer.safeName(client), organizer.safeName(series), organizer.safeName(project));
 });
 
-/** sposta i progetti scelti. jobs: [{ id, client, project }] */
+/** sposta i progetti scelti. jobs: [{ id, client, series, project }] */
 ipcMain.handle('org:apply', async (_e, jobs) => {
   if (!org) throw new Error('Rifai l’analisi');
   if (organizing || scanning || restoring) throw new Error('Operazione già in corso');
@@ -409,9 +428,10 @@ ipcMain.handle('org:apply', async (_e, jobs) => {
     const cluster = org.clusters.get(j.id);
     if (!cluster) throw new Error('Progetto non più valido: rifai l’analisi');
     const client = organizer.safeName(j.client);
+    const series = organizer.safeName(j.series);
     const project = organizer.safeName(j.project);
-    if (!client || !project) throw new Error('Ogni progetto deve avere cliente e progetto');
-    return { cluster, client, project };
+    if (!client || !project) throw new Error('Ogni progetto deve avere cliente e lavorazione');
+    return { cluster, client, series, project };
   });
   // il disco deve essere ancora lo stesso; valgono anche le esclusioni aggiunte nel frattempo
   try {
@@ -434,6 +454,16 @@ ipcMain.handle('org:apply', async (_e, jobs) => {
       assertMovable: (p) => organizer.assertMovable(p, ctx),
       onProgress: (p) => send('org:progress', p),
     });
+    // la rubrica impara cliente e film/serie confermati (anche la sigla usata nei file, es. OMITB)
+    const rub = await getRubrica();
+    const okFrom = new Set(res.results.filter((x) => x.ok).map((x) => x.from));
+    for (const j of list) {
+      if (!j.cluster.items.some((i) => okFrom.has(i.from))) continue;
+      const sameSeries = j.series && j.series === j.cluster.series;
+      try {
+        await rub.learn({ cliente: j.client, serie: j.series, alias: sameSeries ? [...(j.cluster.aliases || [])] : [] });
+      } catch {}
+    }
     for (const j of list) org.clusters.delete(j.cluster.id);
     org.existing = await organizer.readExisting(ctx.destRoot);
     return {

@@ -2,19 +2,30 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, errorText } from '../lib/api';
 import { formatBytes, formatCount, shortPath } from '../lib/format';
 import ProjectCard from './ProjectCard';
+import Rubrica from './Rubrica';
 
 const TREE = `Clienti/
-└── Cliente/
-    └── 2026-11_Progetto/
-        ├── 00_Brief/
-        ├── 01_Asset/  Immagini · Loghi · Font · Video_Audio
-        ├── 02_Lavorazione/  (i file collegati restano insieme)
-        ├── 03_Export/  Digitale · Stampa
-        └── 99_Archivio/  (versioni vecchie)`;
+└── Disney+/                    cliente
+    └── Loki/                   film o serie
+        └── Promonuovastagione/ lavorazione
+            ├── 00_Brief/
+            ├── 01_Asset/  Immagini · Loghi · Font · Video_Audio
+            ├── 02_Lavorazione/  (i file collegati restano insieme)
+            ├── 03_Export/  Digitale · Stampa
+            └── 99_Archivio/  (versioni vecchie)
 
-const PHASE_LABEL = { scan: 'Leggo le cartelle…', links: 'Cerco i file collegati…', move: 'Sposto i file…', done: 'Quasi fatto…' };
+Senza film/serie: Cliente/2026-12_Lavorazione/…
+Nomi: Dplus_Loki_Promonuovastagione_Pt1_9x16_IG_V2`;
 
-/** Riorganizza: riconosce i progetti e li sposta in Clienti/Cliente/Progetto. */
+const PHASE_LABEL = {
+  scan: 'Leggo le cartelle…',
+  links: 'Cerco i file collegati…',
+  meta: 'Leggo i metadati dei file senza nome…',
+  move: 'Sposto i file…',
+  done: 'Quasi fatto…',
+};
+
+/** Riorganizza: riconosce i progetti e li sposta in Clienti/Cliente/Film o serie/Lavorazione. */
 export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
   const [opts, setOpts] = useState(null); // { threshold, rename, dest }
   const [mode, setMode] = useState('folder'); // folder | disk
@@ -54,13 +65,19 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
   const chosenFiles = chosen.reduce((s, c) => s + c.count, 0);
   const chosenSize = chosen.reduce((s, c) => s + c.size, 0);
 
+  // Cliente → Film/serie → progetti
   const byClient = useMemo(() => {
     const m = new Map();
     for (const c of ready) {
-      if (!m.has(c.client)) m.set(c.client, []);
-      m.get(c.client).push(c);
+      if (!m.has(c.client)) m.set(c.client, new Map());
+      const s = m.get(c.client);
+      const k = c.series || '';
+      if (!s.has(k)) s.set(k, []);
+      s.get(k).push(c);
     }
-    return [...m].sort((a, b) => a[0].localeCompare(b[0], 'it'));
+    return [...m]
+      .sort((a, b) => a[0].localeCompare(b[0], 'it'))
+      .map(([client, s]) => [client, [...s].sort((a, b) => (a[0] === '' ? 1 : b[0] === '' ? -1 : a[0].localeCompare(b[0], 'it')))]);
   }, [ready]);
 
   const saveOpts = async (patch) => {
@@ -69,7 +86,7 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
       await api.orgSetOptions(patch);
       if ('rename' in patch && cards.length) {
         // i nomi di destinazione cambiano: si ricalcolano le anteprime
-        const fresh = await Promise.all(cards.map((c) => (c.client && c.project ? api.orgPreview(c.id, c.client, c.project) : c)));
+        const fresh = await Promise.all(cards.map((c) => (c.client && c.project ? api.orgPreview(c.id, c.client, c.series, c.project) : c)));
         setCards((cs) => cs.map((c, i) => ({ ...fresh[i], edited: c.edited })));
       }
     } catch (e) {
@@ -114,9 +131,9 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
     }
   };
 
-  const rename = async (id, client, project) => {
+  const rename = async (id, client, series, project) => {
     try {
-      const fresh = await api.orgPreview(id, client, project);
+      const fresh = await api.orgPreview(id, client, series, project);
       setCards((cs) => cs.map((c) => (c.id === id ? { ...fresh, edited: true } : c)));
     } catch (e) {
       setError(errorText(e));
@@ -131,7 +148,7 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
     });
 
   const run = async (jobs) => {
-    const res = await api.orgApply(jobs.map((c) => ({ id: c.id, client: c.client, project: c.project })));
+    const res = await api.orgApply(jobs.map((c) => ({ id: c.id, client: c.client, series: c.series, project: c.project })));
     const done = new Set(res.applied);
     setCards((cs) => cs.filter((c) => !done.has(c.id)));
     return res;
@@ -154,10 +171,10 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
     }
   };
 
-  const assign = async (id, client, project) => {
+  const assign = async (id, client, series, project) => {
     setError(null);
     try {
-      const fresh = await api.orgPreview(id, client, project);
+      const fresh = await api.orgPreview(id, client, series, project);
       if (fresh.error) throw new Error(fresh.error);
       setPhase('applying');
       const res = await run([fresh]);
@@ -242,8 +259,9 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
                 <span>
                   <span className="block text-[13px]">Rinomina i file</span>
                   <span className="block text-[12px] text-muted">
-                    Cliente_Progetto_descrizione_v01. Per i file collegati (InDesign, After Effects, Premiere) lascio un .txt con vecchi e
-                    nuovi nomi per ricollegarli.
+                    Secondo la nomenclatura: Cliente_Titolo_Lavorazione_PtN_Formato_Piattaforma_VN, senza spazi né caratteri speciali (es.
+                    D+ diventa Dplus). Per i file collegati (InDesign, After Effects, Premiere) lascio un .txt con vecchi e nuovi nomi per
+                    ricollegarli.
                   </span>
                 </span>
               </label>
@@ -254,6 +272,8 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
                 disabled={busy}
               />
             </section>
+
+            <Rubrica disabled={busy} />
 
             <button
               className="rounded-lg bg-safe px-5 py-2 text-[13px] font-semibold text-ink hover:brightness-110 disabled:opacity-50"
@@ -316,22 +336,27 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
           {byClient.length === 0 && (
             <p className="my-10 text-center text-[14px] text-muted">Nessun progetto supera la soglia del {threshold}%.</p>
           )}
-          {byClient.map(([client, list]) => (
+          {byClient.map(([client, seriesList]) => (
             <section key={client} className="mb-6">
               <h2 className="mb-2 text-[13px] font-semibold uppercase tracking-wider">{client}</h2>
-              <div className="space-y-2">
-                {list.map((c) => (
-                  <ProjectCard
-                    key={c.id}
-                    card={c}
-                    threshold={threshold}
-                    checked={!picked.has(c.id)}
-                    disabled={busy}
-                    onToggle={toggle}
-                    onRename={rename}
-                  />
-                ))}
-              </div>
+              {seriesList.map(([series, list]) => (
+                <div key={series} className={series ? 'mb-3 ml-3 border-l border-line pl-3' : 'mb-3'}>
+                  {series && <h3 className="mb-1.5 text-[12px] font-medium text-muted">{series}</h3>}
+                  <div className="space-y-2">
+                    {list.map((c) => (
+                      <ProjectCard
+                        key={c.id}
+                        card={c}
+                        threshold={threshold}
+                        checked={!picked.has(c.id)}
+                        disabled={busy}
+                        onToggle={toggle}
+                        onRename={rename}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
             </section>
           ))}
 
@@ -341,7 +366,8 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
                 <span className="font-semibold">Da smistare · {formatCount(unsorted.length)}</span>
                 <span className="text-muted">
                   {' '}
-                  — sotto la soglia: restano dove sono e te li ripropongo alla fine. Se scrivi tu cliente e progetto, passano fra i progetti pronti.
+                  — sotto la soglia: restano dove sono e te li ripropongo alla fine. Se scrivi tu cliente e lavorazione, passano fra i progetti
+                  pronti, e la rubrica se li ricorda.
                 </span>
               </summary>
               <div className="space-y-2 px-3 pb-3">
@@ -421,8 +447,8 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
           {cards.length ? (
             <>
               <p className="mb-3 text-[12px] text-muted">
-                Per questi non sono abbastanza sicuro. Sono rimasti dove erano: scrivi cliente e progetto e premi Sposta, oppure lasciali
-                lì.
+                Per questi non sono abbastanza sicuro. Sono rimasti dove erano: scrivi cliente, film/serie e lavorazione e premi Sposta,
+                oppure lasciali lì.
               </p>
               <div className="space-y-2">
                 {cards.map((c) => (
@@ -454,7 +480,9 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
               {opts.rename ? ' e nome' : ''}.
             </p>
             <ul className="mt-4 space-y-1.5 text-[12px] text-muted">
+              <li>• Cartelle Cliente › Film o serie › Lavorazione; le serie già presenti si riusano.</li>
               <li>• I file collegati restano insieme in 02_Lavorazione, con un .txt per ricollegarli.</li>
+              <li>• La rubrica si ricorda clienti e film/serie confermati, per la prossima volta.</li>
               <li>• Le cartelle d’origine rimaste vuote vengono tolte.</li>
               <li>• {formatCount(unsorted.length)} da smistare restano dove sono: te li elenco alla fine.</li>
               <li>• Ogni spostamento va nella Cronologia: puoi annullarlo quando vuoi, anche dopo aver chiuso l’app.</li>

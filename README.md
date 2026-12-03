@@ -142,8 +142,9 @@ Legge una cartella (o tutto il disco scelto), riconosce i file di progetto e li 
 
 ```
 Clienti/
-└── Cliente/
-    └── 2026-11_Progetto/
+└── Cliente/                       es. Disney+
+    └── Film o serie/              es. Loki            (facoltativo)
+        └── Lavorazione/           es. Promonuovastagione
         ├── 00_Brief/              documenti, brief, preventivi
         ├── 01_Asset/
         │   ├── Immagini/
@@ -157,9 +158,16 @@ Clienti/
         └── 99_Archivio/           versioni vecchie (_v1, _old, "copia"), zip
 ```
 
+Senza film/serie la lavorazione sta direttamente nel cliente, con la data davanti: `Cliente/2026-12_Lavorazione/` (dentro una serie la data non c'è; si cambia con `DATE_PREFIX_IN_SERIES` in `organizer-rules.cjs`).
+
 La cartella `Clienti` di partenza è `~/Documents/Clienti` sul disco di sistema e `Clienti/` nella radice di un disco esterno; si cambia con **Cambia…**. I clienti e i progetti che ci sono già vengono riconosciuti e riempiti, non duplicati.
 
 **Come riconosce un progetto** (ogni progetto riceve un punteggio di sicurezza da 0 a 100):
+
+- **Nomenclatura delle esportazioni**: `Cliente_Titolo_Lavorazione[_PtN][_Formato][_Piattaforma]_VN`, es. `Dplus_Loki_Promonuovastagione_Pt1_9x16_IG_V2` → *Disney+ › Loki › Promonuovastagione*. Parti, formati (1x1, 9x16, 16x9), piattaforme (IG, FB, TT) e versioni dello stesso asset finiscono nello stesso progetto; le versioni vecchie dei file di lavoro vanno in `99_Archivio`. Riconosce anche gli errori più comuni (`D+` → `Dplus`, `Natale_1` → `Pt1`). È il segnale più forte.
+- **Rubrica** (nel pannello *Rubrica* di Riorganizza, salvata in `~/Library/Application Support/Fidati/rubrica.json`): contiene già la legenda delle sigle clienti (Dplus → Disney+, DisneyIT → Disney, Uni_Horror → Universal Horror…) e si aggiungono film e serie con i modi in cui li scrivete (es. *OMITB* → Disney+ › Only Murders In The Building, *Vision Quest* → Disney › Marvel). Riconosce le parole anche attaccate o in CamelCase (`VisionQuest`, `Vision_Quest`). A ogni riorganizzazione confermata **impara** da sola clienti e serie nuovi. Niente AI e niente connessione: funziona offline.
+- **Metadati dentro i file**: per i nomi anonimi (`IMG_1234.jpg`, `DSC0042.tif`) legge titolo e parole chiave XMP scritti da Photoshop, Illustrator, InDesign, Premiere, Lightroom… e il titolo dei PDF.
+- **Cartelle già ordinate**: `Cliente/Serie/Progetto` sul disco o nella cartella Clienti; le serie esistenti si riusano.
 
 - **File collegati**: legge i `.indd`, `.ai`, `.aep`, `.aet` e `.prproj` e trova le immagini, i video e gli altri file che usano.
 - **Cartelle pacchetto** (create da "Pacchetto" di InDesign/Illustrator o da "Raccogli file" di After Effects: `Links`, `Document fonts`, `(Footage)`): si spostano intere, senza toccare niente dentro.
@@ -169,7 +177,7 @@ La cartella `Clienti` di partenza è `~/Documents/Clienti` sul disco di sistema 
 
 **Regola dei file collegati (mista)**: un file di lavoro e i suoi collegamenti restano insieme, nella stessa disposizione, in `02_Lavorazione/<nome>/`; il resto viene smistato nelle sottocartelle.
 
-**Rinomina** (attivabile): `Cliente_Progetto_descrizione_v01.ext`. Se un gruppo di file collegati viene rinominato o spostato, accanto c'è `Fidati - collegamenti e nomi cambiati.txt` con vecchi e nuovi nomi e percorsi, per ricollegarli in InDesign/After Effects/Premiere con "Ricollega".
+**Rinomina** (attivabile): secondo la nomenclatura, `Sigla_Titolo_Lavorazione[_Descrizione][_PtN][_Formato][_Piattaforma]_VN.ext`, senza spazi né caratteri speciali e con la versione sempre presente (`_V1` se mancava). Se i file usavano una sigla del titolo (es. OMITB) la mantiene. Se un gruppo di file collegati viene rinominato o spostato, accanto c'è `Fidati - collegamenti e nomi cambiati.txt` con vecchi e nuovi nomi e percorsi, per ricollegarli in InDesign/After Effects/Premiere con "Ricollega".
 
 **Soglia di sicurezza** (predefinita 70%, si cambia con il cursore e viene ricordata): sotto la soglia un progetto non si sposta. Prima di spostare c'è sempre un'**anteprima** dove puoi correggere cliente e progetto, togliere un progetto o aggiungerne uno sotto soglia scrivendo tu i nomi. Alla fine trovi la **lista di smistamento**: i file che non ho saputo collocare, rimasti dove erano, con un suggerimento; scrivi cliente e progetto e premi **Sposta**.
 
@@ -227,7 +235,8 @@ fidati/
 │   │   ├── ConfirmDialog.jsx
 │   │   ├── Sidebar.jsx     scelta del disco e cartelle escluse
 │   │   ├── Organizer.jsx   sezione Riorganizza (impostazioni, anteprima, smistamento)
-│   │   ├── ProjectCard.jsx un progetto proposto, con cliente e progetto modificabili
+│   │   ├── ProjectCard.jsx un progetto proposto, con cliente, film/serie e lavorazione modificabili
+│   │   ├── Rubrica.jsx     clienti, sigle e film/serie riconosciuti
 │   │   ├── History.jsx     sezione Cronologia e ripristino
 │   │   └── UpdateBanner.jsx
 │   └── lib/
@@ -242,6 +251,8 @@ fidati/
     ├── categories.cjs      gruppi, estensioni, regole Adobe
     ├── organizer.cjs       Riorganizza: riconoscimento progetti e spostamenti
     ├── organizer-rules.cjs struttura delle cartelle, estensioni e parole chiave
+    ├── rubrica.cjs         rubrica, legenda delle sigle e lettura della nomenclatura
+    ├── metadata.cjs        titolo e parole chiave XMP, titolo dei PDF
     ├── journal.cjs         Cronologia: registro persistente e ripristino
     └── selftest.cjs        test su file finti
 ```

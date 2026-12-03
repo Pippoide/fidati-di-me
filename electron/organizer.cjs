@@ -1,7 +1,15 @@
 'use strict';
 /**
  * "Riorganizza": riconosce i file di progetto (soprattutto Adobe) e li sposta in
- *   <Clienti>/<Cliente>/<AAAA-MM_Progetto>/00_Brief, 01_Asset/…, 02_Lavorazione, 03_Export/…, 99_Archivio
+ *   <Clienti>/<Cliente>/<Film o serie>/<Lavorazione>/00_Brief, 01_Asset/…, 02_Lavorazione, 03_Export/…, 99_Archivio
+ * (senza film/serie: <Clienti>/<Cliente>/<AAAA-MM_Lavorazione>/…)
+ *
+ * Come riconosce cliente, film/serie e lavorazione, in ordine di forza:
+ *   1. nome secondo la nomenclatura: Cliente_Titolo_Lavorazione[_PtN][_Formato][_Piattaforma]_VN
+ *      (la sigla del cliente viene dalla legenda della rubrica, es. Dplus → Disney+)
+ *   2. rubrica: parole che conosci tu o che Fidati ha imparato (es. "OMITB" → Disney+ › Only Murders…)
+ *   3. cartelle: Cliente/Serie/Progetto già presenti sul disco o nella cartella Clienti
+ *   4. metadati dentro i file (titolo e parole chiave XMP, titolo dei PDF) per i nomi anonimi
  *
  * Nessuna dipendenza da Electron: si prova con `npm test`.
  *
@@ -25,9 +33,12 @@ const zlib = require('zlib');
 const R = require('./organizer-rules.cjs');
 const { inside } = require('./disks.cjs');
 const { removeIfEmpty } = require('./journal.cjs');
+const Rub = require('./rubrica.cjs');
+const { readMeta } = require('./metadata.cjs');
 
 const MAX_FILES = 30000; // oltre, l'analisi si ferma e lo dice
 const MAX_LINK_READ = 400 * 1024 * 1024; // byte letti al massimo da ogni file con collegamenti
+const MAX_META = 3000; // file con nome anonimo di cui si leggono i metadati
 const LINKS_TXT = 'Fidati - collegamenti e nomi cambiati.txt';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -39,6 +50,7 @@ const plain = (s) => nfc(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase
 /** "Bivio_Totebag v3 (def).ai" → ['Bivio','Totebag','v3','def'] */
 const pieces = (stem) =>
   nfc(stem)
+    .replace(/([a-zà-ÿ])([A-Z])/g, '$1 $2') // "VisionQuest" → "Vision Quest"
     .split(/[\s_\-.()[\],+&]+/)
     .filter(Boolean);
 
@@ -90,13 +102,6 @@ function versionOf(stem) {
   }
   return { ver, final };
 }
-
-/** parti del nome che restano dopo aver tolto cliente, progetto e versione */
-const descrPieces = (stem, drop) =>
-  pieces(stem).filter((p) => {
-    const t = plain(p);
-    return !drop.has(t) && !VERSION_RE.test(p) && !R.WORDS.final.has(t) && !R.WORDS.old.has(t);
-  });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Lettura delle cartelle
@@ -373,7 +378,7 @@ async function findLinkGroups(files, onProgress = () => {}) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Dove va un file dentro il progetto
 // ─────────────────────────────────────────────────────────────────────────────
-function subfolderFor(file, { innerDirs = [], workStems = new Set(), mediaWorkStems = new Set(), hasLayout = false }) {
+function subfolderFor(file, { innerDirs = [], workStems = new Set(), mediaWorkStems = new Set(), hasLayout = false, exported = false }) {
   const ext = file.ext;
   const stem = path.basename(file.name, ext);
   const tokens = new Set([...allTokens(stem), ...innerDirs.flatMap(allTokens)]);
@@ -397,12 +402,12 @@ function subfolderFor(file, { innerDirs = [], workStems = new Set(), mediaWorkSt
   if (R.EXT.images.has(ext)) {
     if (has(R.WORDS.logo) || innerHas(R.WORDS.logo)) return 'logos';
     if ((has(R.WORDS.print) || innerHas(R.WORDS.print)) && /^\.tiff?$/.test(ext)) return 'print';
-    if (has(R.WORDS.export) || innerHas(R.WORDS.export) || (base && workStems.has(base))) return 'digital';
+    if (exported || has(R.WORDS.export) || innerHas(R.WORDS.export) || (base && workStems.has(base))) return 'digital';
     if (has(R.WORDS.brief) || innerHas(R.WORDS.brief)) return 'brief';
     return 'images';
   }
   if (R.EXT.media.has(ext)) {
-    if (has(R.WORDS.export) || innerHas(R.WORDS.export) || (base && mediaWorkStems.has(base))) return 'digital';
+    if (exported || has(R.WORDS.export) || innerHas(R.WORDS.export) || (base && mediaWorkStems.has(base))) return 'digital';
     return 'media';
   }
   return null; // tipo sconosciuto → "Da smistare"
@@ -412,17 +417,68 @@ function subfolderFor(file, { innerDirs = [], workStems = new Set(), mediaWorkSt
 // Analisi
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** clienti e progetti già presenti nella cartella di destinazione */
+const PROJECT_TOP = new Set(Object.values(R.DIRS).map((d) => d.split('/')[0]));
+
+/** una cartella è un progetto (e non una serie) se ha la data davanti o le sottocartelle di un progetto */
+async function looksLikeProject(dir, name) {
+  if (/^\d{4}-\d{2}[_\s-]/.test(name)) return true;
+  const kids = (await listDir(dir)).filter((k) => k.isDirectory() && !k.name.startsWith('.'));
+  if (!kids.length) return true;
+  return kids.some((k) => PROJECT_TOP.has(k.name));
+}
+
+/**
+ * clienti, film/serie e progetti già presenti nella cartella di destinazione
+ * → [{ name, tokens, projects:[nome], series:[{ name, projects:[nome] }] }]
+ */
 async function readExisting(destRoot) {
   const clients = [];
   for (const e of await listDir(destRoot)) {
     if (!e.isDirectory() || e.name.startsWith('.')) continue;
-    const projects = (await listDir(path.join(destRoot, e.name)))
-      .filter((p) => p.isDirectory() && !p.name.startsWith('.'))
-      .map((p) => nfc(p.name));
-    clients.push({ name: nfc(e.name), tokens: keyTokens(e.name), projects });
+    const cdir = path.join(destRoot, e.name);
+    const projects = [];
+    const series = [];
+    for (const p of await listDir(cdir)) {
+      if (!p.isDirectory() || p.name.startsWith('.')) continue;
+      const pdir = path.join(cdir, p.name);
+      if (await looksLikeProject(pdir, p.name)) projects.push(nfc(p.name));
+      else
+        series.push({
+          name: nfc(p.name),
+          projects: (await listDir(pdir)).filter((x) => x.isDirectory() && !x.name.startsWith('.')).map((x) => nfc(x.name)),
+        });
+    }
+    clients.push({ name: nfc(e.name), tokens: keyTokens(e.name), projects, series });
   }
   return clients;
+}
+
+/** la cartella Clienti diventa parte della rubrica: ogni cliente e ogni serie già presenti si riconoscono */
+const existingVoci = (existing) =>
+  existing.flatMap((c) => [
+    { id: 'dir-' + c.name, cliente: c.name, codice: '', serie: '', parole: [c.name], origine: 'cartella' },
+    ...c.series.map((s) => ({ id: `dir-${c.name}/${s.name}`, cliente: c.name, codice: '', serie: s.name, parole: [s.name], origine: 'cartella' })),
+  ]);
+
+/** cliente della rubrica → nome della cartella già esistente (per nome o per sigla), altrimenti il nome della rubrica */
+function clientFolder(voce, existing) {
+  const hit = existing.find((e) => Rub.compact(e.name) === Rub.compact(voce.cliente) || (voce.codice && Rub.compact(e.name) === Rub.compact(voce.codice)));
+  return hit ? hit.name : voce.cliente;
+}
+
+/** parole più frequenti nei nomi, tolte quelle di cliente e serie: "il progetto" quando la cartella è il cliente o la serie */
+function topWords(names, dropTokens) {
+  const freq = new Map();
+  for (const n of names)
+    for (const p of new Set(pieces(n).filter((x) => keyTokens(x).length && !Rub.tokens(x).every((t) => dropTokens.has(t))).map(capital)))
+      freq.set(p, (freq.get(p) || 0) + 1);
+  const top = [...freq].filter(([, k]) => k >= Math.max(1, Math.ceil(names.length / 2))).sort((a, b) => b[1] - a[1]);
+  return top.length
+    ? top
+        .slice(0, 2)
+        .map(([p]) => p)
+        .join(' ')
+    : null;
 }
 
 const ym = (ms) => {
@@ -440,6 +496,8 @@ async function analyze(opts) {
   onProgress({ phase: 'scan', done: 0, total: 0, current: opts.sources[0] });
   const { files, packages, skipped, truncated } = await collect(opts);
   const existing = await readExisting(opts.destRoot);
+  const voci = [...(opts.rubrica || Rub.legendaVoci()), ...existingVoci(existing)];
+  const compiled = Rub.compile(voci);
 
   const linkGroups = await findLinkGroups(files, onProgress);
   const inGroup = new Map(); // file → gruppo
@@ -482,6 +540,26 @@ async function analyze(opts) {
     });
   }
 
+  // ── nome secondo la nomenclatura e, per i nomi anonimi, metadati dentro il file ──
+  let metaRead = 0;
+  const anonymous = units.filter((u) => u.kind === 'file' && keyTokens(u.name).length === 0);
+  for (const u of units) {
+    u.parsed = Rub.parseName(u.name, compiled);
+    if (u.kind === 'linked' && !u.parsed) {
+      // il nome del gruppo è quello del file principale; se non segue la nomenclatura prova gli altri
+      for (const f of u.files) if (!u.parsed) u.parsed = Rub.parseName(path.basename(f.name, f.ext), compiled);
+    }
+  }
+  for (const u of anonymous.slice(0, MAX_META)) {
+    onProgress({ phase: 'meta', done: ++metaRead, total: Math.min(anonymous.length, MAX_META), current: u.files[0].path });
+    const f = u.files[0];
+    const meta = await readMeta(f.path, f.ext, f.size);
+    if (!meta) continue;
+    u.meta = meta;
+    u.parsed = Rub.parseName(meta.title, compiled);
+    if (meta.title && keyTokens(meta.title).length) u.name = nfc(meta.title); // "IMG_1234.jpg" con titolo "Loki promo" → "Loki promo"
+  }
+
   // ── cartella di progetto di ogni unità: la più profonda con un nome "vero" ──
   for (const u of units) {
     const rel = path.relative(u.source, u.dir);
@@ -496,13 +574,11 @@ async function analyze(opts) {
     }
     u.projectDir = idx >= 0 ? path.join(u.source, ...chain.slice(0, idx + 1)) : null;
     u.projectDirName = idx >= 0 ? nfc(chain[idx]) : null;
-    u.clientDirName = null;
-    for (let i = idx - 1; i >= 0; i--) {
-      if (!isGenericDir(chain[i])) {
-        u.clientDirName = nfc(chain[i]);
-        break;
-      }
-    }
+    // cartelle con nome "vero" sopra il progetto: la più vicina può essere la serie, quella sopra il cliente
+    const above = [];
+    for (let i = idx - 1; i >= 0 && above.length < 2; i--) if (!isGenericDir(chain[i])) above.push(nfc(chain[i]));
+    u.clientDirName = above[0] || null;
+    u.upperDirName = above[1] || null;
     if (u.kind === 'package' && !u.projectDir) {
       u.projectDirName = u.name; // pacchetto direttamente nella cartella: il progetto è il pacchetto
     }
@@ -514,7 +590,17 @@ async function analyze(opts) {
   const clusters = new Map();
   const byFolderKey = new Map(); // parole della cartella → cluster (per agganciare file sparsi con lo stesso nome)
   let anon = 0;
-  for (const u of units.filter((x) => x.projectDir)) {
+  // 1. nomenclatura: stesso cliente, stesso titolo, stessa lavorazione → stesso progetto (dovunque si trovino)
+  const titleOf = (p) => (p.serieVoce ? p.serieVoce.serie : p.titolo);
+  for (const u of units.filter((x) => x.parsed)) {
+    const p = u.parsed;
+    const key = `conv:${Rub.compact(p.voce.cliente)}|${Rub.compact(titleOf(p))}|${Rub.compact(p.lavorazione)}`;
+    if (!clusters.has(key)) clusters.set(key, { key, units: [], conv: p, source: u.source, aliases: new Set() });
+    const c = clusters.get(key);
+    c.units.push(u);
+    if (p.titolo) c.aliases.add(p.titolo);
+  }
+  for (const u of units.filter((x) => x.projectDir && !x.parsed)) {
     const key = 'dir:' + u.projectDir;
     if (!clusters.has(key)) {
       const c = {
@@ -523,6 +609,7 @@ async function analyze(opts) {
         projectDir: u.projectDir,
         projectDirName: u.projectDirName,
         clientDirName: u.clientDirName,
+        upperDirName: u.upperDirName,
         source: u.source,
       };
       clusters.set(key, c);
@@ -531,7 +618,7 @@ async function analyze(opts) {
     }
     clusters.get(key).units.push(u);
   }
-  for (const u of units.filter((x) => !x.projectDir)) {
+  for (const u of units.filter((x) => !x.projectDir && !x.parsed)) {
     let c = u.nameKey && byFolderKey.get(u.nameKey);
     if (!c) {
       const key = u.nameKey ? 'name:' + u.nameKey : 'solo:' + ++anon;
@@ -552,113 +639,181 @@ async function analyze(opts) {
   const out = [];
   let cid = 0;
   for (const c of clusters.values()) {
-    const unitNames = c.units.map((u) => u.name);
-    const chainTokens = new Set([
-      ...(c.projectDirName ? keyTokens(c.projectDirName) : []),
-      ...(c.clientDirName ? keyTokens(c.clientDirName) : []),
-    ]);
-    const nameTokenCount = new Map();
-    for (const n of unitNames) for (const t of new Set(keyTokens(n))) nameTokenCount.set(t, (nameTokenCount.get(t) || 0) + 1);
-    const majority = new Set([...nameTokenCount].filter(([, n]) => n >= Math.max(1, Math.ceil(c.units.length / 2))).map(([t]) => t));
     const reasons = [];
     let score = 0;
-
-    // cliente già presente nella cartella Clienti?
-    // completo: tutte le parole del cliente; parziale: almeno metà, con una parola lunga (es. "arianne" per "Arianne e Bea")
-    let match = null;
-    let partial = false;
-    for (const cl of existing) {
-      if (!cl.tokens.length) continue;
-      const pool = (t) => chainTokens.has(t) || majority.has(t);
-      const hits = cl.tokens.filter(pool);
-      const full = cl.tokens.every((t) => chainTokens.has(t)) || cl.tokens.every((t) => majority.has(t));
-      const half = hits.length * 2 >= cl.tokens.length && hits.some((t) => t.length >= 4);
-      if (!full && !half) continue;
-      const better = !match || (full && partial) || (full === !partial && hits.length > match.hits);
-      if (better) {
-        match = { ...cl, hits: hits.length };
-        partial = !full;
-      }
-    }
 
     const first = c.units[0];
     const firstPieces = pieces(first.name).filter((p) => keyTokens(p).length);
     let client = null;
+    let series = '';
     let project = null;
     let clientHow = null;
-    if (c.projectDirName) {
-      project = c.projectDirName;
-      if (c.clientDirName) {
-        client = c.clientDirName;
-        clientHow = 'parent';
-      } else if (/[_]|\s-\s/.test(c.projectDirName)) {
-        const [a, ...rest] = c.projectDirName.split(/_|\s-\s/);
-        if (rest.length && keyTokens(a).length) {
-          client = a.trim();
-          project = rest.join(' ').trim();
-          clientHow = 'split';
+    const aliases = new Set(c.aliases || []);
+
+    if (c.conv) {
+      // ── 1. nomenclatura ──
+      const p = c.conv;
+      client = clientFolder(p.voce, existing);
+      const title = p.serieVoce ? p.serieVoce.serie : p.titolo;
+      const entry = existing.find((e) => e.name === client);
+      const known = entry && title && entry.series.find((x) => Rub.compact(x.name) === Rub.compact(title));
+      series = known ? known.name : title || '';
+      project = p.lavorazione;
+      clientHow = 'conv';
+      score += 50;
+      reasons.push(`Nome secondo la nomenclatura (${p.voce.codice || p.voce.cliente} → ${p.voce.cliente})`);
+      if (series) {
+        score += 20;
+        reasons.push(p.serieVoce ? `“${p.titolo}” = ${p.serieVoce.serie} (rubrica)` : `Film/serie “${series}”`);
+      }
+      score += 20;
+      if (c.units.length >= 2) score += 10;
+      if (c.units.every((u) => u.parsed && u.parsed.conforme)) score += 10;
+      else reasons.push('Alcuni nomi non rispettano del tutto la nomenclatura: li correggo se “Rinomina” è attivo');
+    } else {
+      // ── 2. rubrica: voci citate nelle cartelle o nella maggior parte dei nomi ──
+      const chainTexts = [c.projectDirName, c.clientDirName, c.upperDirName].filter(Boolean);
+      const hits = new Map(); // voce → { chain, units }
+      const note = (v, k) => {
+        if (!hits.has(v)) hits.set(v, { chain: false, units: 0 });
+        hits.get(v)[k === 'chain' ? 'chain' : 'units'] = k === 'chain' ? true : hits.get(v).units + 1;
+      };
+      for (const t of chainTexts) for (const f of Rub.findIn(t, compiled)) note(f.voce, 'chain');
+      for (const u of c.units) {
+        const seen = new Set();
+        for (const t of [u.name, u.meta && u.meta.text].filter(Boolean)) for (const f of Rub.findIn(t, compiled)) seen.add(f.voce);
+        for (const v of seen) note(v, 'unit');
+      }
+      const half = Math.max(1, Math.ceil(c.units.length / 2));
+      const strong = [...hits].filter(([, h]) => h.chain || h.units >= half);
+      const pick = (list) => list.sort((a, b) => Number(b[1].chain) - Number(a[1].chain) || b[1].units - a[1].units)[0];
+      const sv = pick(strong.filter(([v]) => v.serie));
+      const cv = pick(strong.filter(([v]) => !v.serie && (!sv || Rub.plain(v.cliente) === Rub.plain(sv[0].cliente))));
+      const voce = sv ? sv[0] : cv ? cv[0] : null;
+
+      if (voce) {
+        const used = [voce, ...(cv ? [cv[0]] : [])];
+        // dal nome del progetto si tolgono cliente e serie, non le altre parole della voce:
+        // "Vision Quest ep03" con la voce "Vision Quest → Disney › Marvel" resta "Vision Quest ep03"
+        const drop = new Set(used.flatMap((v) => [v.cliente, v.codice, v.serie].flatMap(Rub.tokens)));
+        const strip = (name) =>
+          name
+            ? pieces(name)
+                .filter((x) => keyTokens(x).length && !Rub.tokens(x).every((t) => drop.has(t)))
+                .join(' ')
+            : '';
+        client = clientFolder(voce, existing);
+        clientHow = 'rubrica';
+        if (sv) {
+          series = sv[0].serie;
+          score += 40;
+          reasons.push(`Rubrica: ${series} → ${client}`);
+        } else {
+          score += 30;
+          reasons.push(`Rubrica: cliente ${client}`);
+          // Cliente/Serie/Progetto su disco: la cartella fra cliente e progetto è la serie
+          if (c.upperDirName && c.clientDirName && Rub.findIn(c.upperDirName, compiled).some((f) => f.voce === voce))
+            series = c.clientDirName;
         }
+        project = strip(c.projectDirName) || topWords(c.units.map((u) => u.name), drop);
+        if (project) project = capital(project);
+        if (c.key.startsWith('dir:')) {
+          score += 40;
+          reasons.push(`Cartella di progetto “${c.projectDirName}”`);
+        } else if (c.units.length >= 2) {
+          score += 20;
+          reasons.push('Nomi dei file simili');
+        }
+      } else {
+        // ── 3. cartelle e nomi, come prima ──
+        const chainTokens = new Set([
+          ...(c.projectDirName ? keyTokens(c.projectDirName) : []),
+          ...(c.clientDirName ? keyTokens(c.clientDirName) : []),
+        ]);
+        const nameTokenCount = new Map();
+        for (const n of c.units.map((u) => u.name)) for (const t of new Set(keyTokens(n))) nameTokenCount.set(t, (nameTokenCount.get(t) || 0) + 1);
+        const majority = new Set([...nameTokenCount].filter(([, n]) => n >= half).map(([t]) => t));
+        if (c.projectDirName) {
+          project = c.projectDirName;
+          if (c.clientDirName) {
+            client = c.clientDirName;
+            clientHow = 'parent';
+          } else if (/[_]|\s-\s/.test(c.projectDirName)) {
+            const [a, ...rest] = c.projectDirName.split(/_|\s-\s/);
+            if (rest.length && keyTokens(a).length) {
+              client = a.trim();
+              project = rest.join(' ').trim();
+              clientHow = 'split';
+            }
+          }
+        } else if (c.nameKey) {
+          // file sparsi "cliente_progetto_…": le prime due parole significative
+          const keyPieces = firstPieces.filter((p) => c.nameKey.split(' ').includes(plain(p)));
+          if (keyPieces.length >= 2) {
+            client = capital(keyPieces[0]);
+            project = capital(keyPieces[1]);
+            clientHow = 'split';
+          } else if (keyPieces.length) {
+            project = capital(keyPieces[0]);
+          }
+        }
+        // cliente già presente nella cartella Clienti, anche solo in parte (es. "arianne" per "Arianne e Bea")
+        let match = null;
+        let partial = false;
+        for (const cl of existing) {
+          if (!cl.tokens.length) continue;
+          const pool = (t) => chainTokens.has(t) || majority.has(t);
+          const got = cl.tokens.filter(pool);
+          const full = cl.tokens.every((t) => chainTokens.has(t)) || cl.tokens.every((t) => majority.has(t));
+          const halfHit = got.length * 2 >= cl.tokens.length && got.some((t) => t.length >= 4);
+          if (!full && !halfHit) continue;
+          if (!match || (full && partial) || (full === !partial && got.length > match.hits)) {
+            match = { ...cl, hits: got.length };
+            partial = !full;
+          }
+        }
+        if (match) {
+          const drop = new Set(match.tokens);
+          if (!project || keyTokens(project).every((t) => drop.has(t))) project = topWords(c.units.map((u) => u.name), drop);
+          else if (!c.projectDirName) {
+            const rest = firstPieces.filter((p) => (!c.nameKey || c.nameKey.split(' ').includes(plain(p))) && !keyTokens(p).every((t) => drop.has(t)));
+            if (rest.length) project = capital(rest[0]);
+          }
+          client = match.name;
+          clientHow = 'existing';
+        }
+        if (c.key.startsWith('dir:')) {
+          score += 40;
+          reasons.push(`Cartella di progetto “${c.projectDirName}”`);
+        } else if (c.units.length >= 2 && c.nameKey) {
+          score += 20;
+          reasons.push('Nomi dei file simili');
+        }
+        if (clientHow === 'existing') {
+          score += partial ? 25 : 35;
+          reasons.push(`Cliente già presente: “${client}”`);
+        } else if (clientHow === 'parent') {
+          score += 20;
+          reasons.push(`Cliente dalla cartella “${client}”`);
+        } else if (clientHow === 'split') {
+          score += 15;
+          reasons.push('Cliente dedotto dal nome');
+        }
+        if (!c.key.startsWith('dir:') && keyTokens(first.name).length >= 2) score += 20;
       }
-    } else if (c.nameKey) {
-      // file sparsi "cliente_progetto_…": le prime due parole significative
-      const keyPieces = firstPieces.filter((p) => c.nameKey.split(' ').includes(plain(p)));
-      if (keyPieces.length >= 2) {
-        client = capital(keyPieces[0]);
-        project = capital(keyPieces[1]);
-        clientHow = 'split';
-      } else if (keyPieces.length) {
-        project = capital(keyPieces[0]);
+      if (c.units.some((u) => u.kind === 'package')) {
+        score += 45;
+        reasons.unshift('Cartella pacchetto (Links / Document fonts)');
+      } else if (c.units.some((u) => u.kind === 'linked')) {
+        score += 35;
+        reasons.unshift('File collegati fra loro (InDesign, Illustrator, After Effects, Premiere)');
       }
-    }
-    if (match) {
-      const matchTok = new Set(match.tokens);
-      const notClient = (list) => list.filter((p) => keyTokens(p).length && !keyTokens(p).every((t) => matchTok.has(t)));
-      if (!project || keyTokens(project).every((t) => matchTok.has(t))) {
-        // la cartella (o il nome) è il cliente stesso: il progetto lo dicono le parole più frequenti dei file
-        const freq = new Map();
-        for (const n of unitNames) for (const p of new Set(notClient(pieces(n)))) freq.set(capital(p), (freq.get(capital(p)) || 0) + 1);
-        const top = [...freq].filter(([, n]) => n >= Math.max(1, Math.ceil(c.units.length / 2))).sort((a, b) => b[1] - a[1]);
-        project = top.length
-          ? top
-              .slice(0, 2)
-              .map(([p]) => p)
-              .join(' ')
-          : null;
-      } else if (!c.projectDirName) {
-        const rest = notClient(firstPieces.filter((p) => !c.nameKey || c.nameKey.split(' ').includes(plain(p))));
-        if (rest.length) project = capital(rest[0]);
-      }
-      client = match.name;
-      clientHow = 'existing';
+      if (c.units.some((u) => u.meta)) reasons.push('Letto anche dai metadati dei file');
     }
 
-    if (c.units.some((u) => u.kind === 'package')) {
-      score += 45;
-      reasons.push('Cartella pacchetto (Links / Document fonts)');
-    } else if (c.units.some((u) => u.kind === 'linked')) {
-      score += 35;
-      reasons.push('File collegati fra loro (InDesign, Illustrator, After Effects, Premiere)');
-    }
-    if (c.key.startsWith('dir:')) {
-      score += 40;
-      reasons.push(`Cartella di progetto “${c.projectDirName}”`);
-    } else if (c.units.length >= 2 && c.nameKey) {
-      score += 20;
-      reasons.push('Nomi dei file simili');
-    }
-    if (clientHow === 'existing') {
-      score += partial ? 25 : 35;
-      reasons.push(`Cliente già presente: “${client}”`);
-    } else if (clientHow === 'parent') {
-      score += 20;
-      reasons.push(`Cliente dalla cartella “${client}”`);
-    } else if (clientHow === 'split') {
-      score += 15;
-      reasons.push('Cliente dedotto dal nome');
-    }
-    if (!c.key.startsWith('dir:') && keyTokens(first.name).length >= 2) score += 20;
     const clientEntry = existing.find((e) => e.name === client);
-    if (clientEntry && project && clientEntry.projects.some((p) => sameWords(p, project))) {
+    const projectPool = clientEntry ? (series ? clientEntry.series.find((x) => x.name === series)?.projects || [] : clientEntry.projects) : [];
+    if (project && projectPool.some((p) => sameWords(p, project))) {
       score += 15;
       reasons.push('Progetto già presente');
     }
@@ -721,7 +876,8 @@ async function analyze(opts) {
         const innerBase = c.projectDir || u.source;
         const innerRel = path.relative(innerBase, path.dirname(f.path));
         const innerDirs = innerRel && !innerRel.startsWith('..') ? innerRel.split(path.sep) : [];
-        const sub = subfolderFor(f, { innerDirs, workStems, mediaWorkStems, hasLayout });
+        // un nome secondo la nomenclatura è un'esportazione (il documento vale per i file esportati)
+        const sub = subfolderFor(f, { innerDirs, workStems, mediaWorkStems, hasLayout, exported: !!(u.parsed && u.parsed.versione != null) });
         const it = { kind: 'file', from: f.path, size: f.size, ino: f.ino, mtimeMs: f.mtimeMs, name: f.name, ext: f.ext, sub };
         items.push(it);
         loose.push(it);
@@ -752,7 +908,11 @@ async function analyze(opts) {
     const unknown = items.filter((it) => !it.sub);
     const base = {
       client: client ? safeName(client) : '',
+      series: series ? safeName(series) : '',
       project: project ? safeName(project) : '',
+      code: c.conv ? c.conv.voce.codice : (voci.find((v) => !v.serie && v.codice && plain(v.cliente) === plain(client || '')) || {}).codice || '',
+      aliases: [...aliases].filter((x) => Rub.compact(x) !== Rub.compact(series || '')),
+      titleCode: c.conv && c.conv.titolo && Rub.compact(c.conv.titolo) !== Rub.compact(series || '') ? c.conv.titolo : '',
       date: ym(minTime),
       reasons,
     };
@@ -787,16 +947,32 @@ async function analyze(opts) {
  * Calcola dove va ogni voce del progetto con il cliente e il progetto scelti.
  * → { projectDir, moves:[{from,to,kind,size,ino,mtimeMs,renamed,group?}], notes:[{path,content}] }
  */
-function materialize(cluster, { client, project, destRoot, existing = [], rename = true, taken = new Set() }) {
+function materialize(cluster, { client, series = '', project, destRoot, existing = [], rename = true, taken = new Set() }) {
   client = safeName(client);
+  series = safeName(series);
   project = safeName(project);
-  if (!client || !project) throw new Error('Scrivi il cliente e il progetto');
+  if (!client || !project) throw new Error('Scrivi il cliente e la lavorazione');
   const clientEntry = existing.find((e) => plain(e.name) === plain(client));
   const clientDir = path.join(destRoot, clientEntry ? clientEntry.name : client);
-  const existingProject = clientEntry && clientEntry.projects.find((p) => sameWords(p, project));
-  const projectDir = path.join(clientDir, existingProject || `${cluster.date}_${slug(project)}`);
-  const drop = new Set([...keyTokens(client), ...keyTokens(project)]);
-  const prefix = `${slug(client)}_${slug(project)}`;
+  let projectDir;
+  if (series) {
+    // Cliente / Film o serie / Lavorazione
+    const seriesEntry = clientEntry && clientEntry.series.find((x) => Rub.compact(x.name) === Rub.compact(series));
+    const seriesDir = path.join(clientDir, seriesEntry ? seriesEntry.name : series);
+    const existingProject = seriesEntry && seriesEntry.projects.find((p) => sameWords(p, project));
+    projectDir = path.join(seriesDir, existingProject || (R.DATE_PREFIX_IN_SERIES ? `${cluster.date}_${slug(project)}` : slug(project)));
+  } else {
+    const existingProject = clientEntry && clientEntry.projects.find((p) => sameWords(p, project));
+    projectDir = path.join(clientDir, existingProject || `${cluster.date}_${slug(project)}`);
+  }
+
+  // nomi secondo la nomenclatura: Cliente_Titolo_Lavorazione[_Descrizione][_PtN][_Formato][_Piattaforma]_VN
+  const code = cluster.code && plain(cluster.client) === plain(client) ? cluster.code : Rub.squash(client);
+  const sameSeries = series && Rub.compact(series) === Rub.compact(cluster.series || '');
+  // il titolo nei nomi: la sigla usata dal team se i file la usavano (es. OMITB), altrimenti il titolo
+  const titleSeg = series ? (sameSeries && cluster.titleCode) || series : '';
+  const drop = new Set([client, code, series, titleSeg, project].flatMap(Rub.tokens));
+  const PLATFORM = { ig: 'IG', instagram: 'IG', fb: 'FB', facebook: 'FB', tt: 'TT', tiktok: 'TT' };
 
   const unique = (p) => {
     const ext = path.extname(p);
@@ -809,14 +985,24 @@ function materialize(cluster, { client, project, destRoot, existing = [], rename
   const newName = (it) => {
     if (!rename) return it.name;
     const stem = path.basename(it.name, it.ext);
-    const { ver, final } = versionOf(stem);
-    const descr = descrPieces(stem, drop)
-      .map((p) => slug(p))
-      .filter(Boolean);
-    let n = [prefix, ...descr].join('_');
-    if (ver) n += `_v${String(ver).padStart(2, '0')}`;
-    else if (final) n += '_def';
-    return n + it.ext;
+    const { ver } = versionOf(stem);
+    let pt = null;
+    let fmt = null;
+    let plat = null;
+    const descr = [];
+    for (const p of pieces(stem.replace(/\+/g, 'plus'))) {
+      // "D+" → "Dplus": la sigla sbagliata si riconosce e si toglie
+      const low = plain(p);
+      let m;
+      if ((m = low.match(/^pt(\d{1,3})$/))) pt = `Pt${Number(m[1])}`;
+      else if (/^\d{1,2}x\d{1,2}$/.test(low)) fmt = low;
+      else if (PLATFORM[low]) plat = PLATFORM[low];
+      else if (VERSION_RE.test(p) || R.WORDS.final.has(low) || R.WORDS.old.has(low)) continue;
+      else if (Rub.tokens(p).every((t) => drop.has(t))) continue;
+      else descr.push(p);
+    }
+    const segs = [code, Rub.squash(titleSeg), Rub.squash(project), Rub.squash(descr.join(' ')), pt, fmt, plat, `V${ver || 1}`];
+    return segs.filter(Boolean).join('_') + it.ext;
   };
 
   const moves = [];
@@ -849,7 +1035,7 @@ function materialize(cluster, { client, project, destRoot, existing = [], rename
     });
   }
 
-  const notes = buildNotes(cluster, { client, project, moves, groupDirs });
+  const notes = buildNotes(cluster, { client: series ? `${client} › ${series}` : client, project, moves, groupDirs });
   return { projectDir, moves, notes, groupDirs };
 }
 
@@ -913,7 +1099,7 @@ async function ensureDir(dir, onCreate) {
 
 /**
  * Sposta i file dei progetti scelti.
- * jobs: [{ cluster, client, project }]
+ * jobs: [{ cluster, client, series, project }]
  * ctx:  { destRoot, existing, rename, journal, sessionId, assertMovable(p), onProgress }
  * → { results:[{ from, to?, ok, error? }], moved, failed }
  */
@@ -924,6 +1110,7 @@ async function apply(jobs, ctx) {
     job: j,
     ...materialize(j.cluster, {
       client: j.client,
+      series: j.series || '',
       project: j.project,
       destRoot: ctx.destRoot,
       existing: ctx.existing,
@@ -986,7 +1173,7 @@ async function apply(jobs, ctx) {
     // i .txt si scrivono con i percorsi veri (alcuni possono essere cambiati per evitare doppioni)
     const movedOk = plan.moves.filter((m) => okFrom.has(m.from));
     const notes = buildNotes(plan.job.cluster, {
-      client: safeName(plan.job.client),
+      client: plan.job.series ? `${safeName(plan.job.client)} › ${safeName(plan.job.series)}` : safeName(plan.job.client),
       project: safeName(plan.job.project),
       moves: movedOk,
       groupDirs: plan.groupDirs,
@@ -1055,6 +1242,7 @@ module.exports = {
   apply,
   buildNotes,
   readExisting,
+  existingVoci,
   assertMovable,
   assertDestination,
   subfolderFor,
