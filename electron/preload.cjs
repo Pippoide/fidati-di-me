@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('fidati', {
   orgPickSource: (diskId) => ipcRenderer.invoke('org:pick-source', diskId),
   orgPickDest: (diskId) => ipcRenderer.invoke('org:pick-dest', diskId),
   orgAnalyze: (diskId, source) => ipcRenderer.invoke('org:analyze', diskId, source),
-  orgPreview: (id, client, project) => ipcRenderer.invoke('org:preview', id, client, project),
+  orgPreview: (id, client, series, project) => ipcRenderer.invoke('org:preview', id, client, series, project),
   orgApply: (jobs) => ipcRenderer.invoke('org:apply', jobs),
   orgReveal: (p) => ipcRenderer.invoke('org:reveal', p),
   onOrgProgress: (cb) => {
@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('fidati', {
     ipcRenderer.on('org:progress', fn);
     return () => ipcRenderer.removeListener('org:progress', fn);
   },
+  // Rubrica
+  rubList: () => ipcRenderer.invoke('rub:list'),
+  rubPut: (voce) => ipcRenderer.invoke('rub:put', voce),
+  rubRemove: (id) => ipcRenderer.invoke('rub:remove', id),
   // Cronologia
   logList: () => ipcRenderer.invoke('log:list'),
   logRestore: (kind, ids, force) => ipcRenderer.invoke('log:restore', kind, ids, force),
