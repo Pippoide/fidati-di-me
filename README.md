@@ -15,14 +15,9 @@ Gira in una finestra sua, non nel browser, e si aggiorna da sola tramite GitHub.
 3. Al primo avvio macOS la blocca, perché l'app non ha un certificato Apple a pagamento: vai in *Impostazioni di Sistema → Privacy e sicurezza* e premi **Apri comunque**. Si fa una volta sola.
 4. Per un'analisi completa: *Privacy e sicurezza → Accesso completo al disco* → attiva **Fidati**.
 
-### Due varianti: Fidati e Fidati BK
+### Avevi Fidati BK?
 
-Nelle [Releases](https://github.com/Pippoide/fidati-di-me/releases) trovi due app:
-
-- **Fidati** (release `v1.0.N`, dal branch `build`): la versione principale.
-- **Fidati BK** (release `v1.0.N-bk`, marcate *Pre-release*, dal branch `Build_BK`): la seconda variante, con in più il **Trasferimento ordinato**. File `Fidati-BK-….dmg`.
-
-Sono due app separate (nome e identificativo diversi): puoi installarle entrambe in **Applicazioni**. Ognuna ha le sue impostazioni e si aggiorna solo con le proprie release. Nell'intestazione di Fidati BK compare l'etichetta **BK**.
+Fidati BK era una seconda variante dell'app. Ora c'è un'unica **Fidati** con tutte le sezioni, quindi Fidati BK non riceve più aggiornamenti: chiudila, trascinala nel Cestino da *Applicazioni* e installa Fidati da [Releases](https://github.com/Pippoide/fidati-di-me/releases/latest). L'archivio dei lockup non cambia: le due app usavano già lo stesso. Le sue vecchie impostazioni restano in `~/Library/Application Support/Fidati BK` e si possono eliminare.
 
 ### Aggiornamenti
 
@@ -39,8 +34,6 @@ All'avvio Fidati controlla se su GitHub c'è una versione più nuova. Se c'è, c
 | --- | --- |
 | `dev` | Dove si lavora. I push qui non producono nulla. |
 | `build` | Rilascio. Ogni push qui fa partire la build su GitHub. |
-| `Dev_BK` | Dove si lavora sulla variante **Fidati BK**. I push qui non producono nulla. |
-| `Build_BK` | Rilascio di **Fidati BK**. Ogni push pubblica una release `v1.0.N-bk`. |
 
 Quando `dev` è pronto, portalo in `build` (pull request `dev → build` su GitHub, oppure `git checkout build && git merge dev && git push`). GitHub Actions (`.github/workflows/build.yml`) allora:
 
@@ -236,7 +229,7 @@ Ogni copia viene annotata in `~/Library/Application Support/Fidati/trasferimenti
 
 ### Lockup
 
-Dalla scheda **Lockup** crei PNG con trasparenza che contengono **logo**, **scritta** (nel font del progetto) e **bollini**, posizionati dentro le *safe area* dei formati social. I lockup finiscono in un **archivio comune a tutte le app Fidati** (anche Fidati BK), diviso per **Cliente › Progetto › Formato › Variante**.
+Dalla scheda **Lockup** crei PNG con trasparenza che contengono **logo**, **scritta** (nel font del progetto) e **bollini**, posizionati dentro le *safe area* dei formati social. I lockup finiscono in un **archivio comune a tutti i Mac con Fidati**, diviso per **Cliente › Progetto › Formato › Variante**.
 
 1. **Cliente e progetto**: nella colonna a sinistra, *+ Nuovo cliente* e poi *+ Progetto*.
 2. **Materiali del progetto**: carica il **logo** (PNG con trasparenza o SVG) e il **font** (OTF, TTF, WOFF, WOFF2), scrivi la **scritta predefinita** e il suo colore. Valgono per tutti i lockup del progetto.
@@ -254,7 +247,7 @@ I **bollini** sono una libreria comune a tutti i clienti: si importano da *Archi
 
 #### Dove sta l'archivio
 
-Si sceglie in *Archivio e bollini*. La scelta vale per tutte le app Fidati di quel Mac (è salvata in `~/Library/Application Support/Fidati Lockup/config.json`).
+Si sceglie in *Archivio e bollini*. La scelta vale per quel Mac (è salvata in `~/Library/Application Support/Fidati Lockup/config.json`).
 
 - **Cartella condivisa** (predefinita: `~/Library/Application Support/Fidati Lockup/Archivio`). Puoi indicare una cartella dentro **Google Drive** o **Dropbox** per Mac: ogni Mac che la sincronizza vede gli stessi lockup. Usa un account dello studio, non personale.
 - **Supabase** (gratuito, nessuna sincronizzazione di cartelle). Una volta sola:

@@ -14,8 +14,7 @@ const T = require('./transfer.cjs');
 const L = require('./lockup.cjs');
 
 const DEV = process.env.FIDATI_DEV === '1';
-// "Fidati" o "Fidati BK": nomi diversi → impostazioni e registri separati, le due app convivono
-const APP_NAME = require('../package.json').productName || 'Fidati';
+const APP_NAME = 'Fidati';
 app.setName(APP_NAME);
 
 let win;
@@ -81,7 +80,7 @@ const send = (channel, payload) => win && !win.isDestroyed() && win.webContents.
 ipcMain.handle('fidati:disks', () => listDisks());
 ipcMain.handle('fidati:unmounted', () => listUnmounted());
 ipcMain.handle('fidati:mount-readonly', (_e, id) => mountReadOnly(String(id)));
-ipcMain.handle('fidati:info', () => ({ name: APP_NAME, channel: updater.CHANNEL, version: app.getVersion() }));
+ipcMain.handle('fidati:info', () => ({ name: APP_NAME, version: app.getVersion() }));
 
 ipcMain.handle('fidati:folders', async (_e, diskId) =>
   listFolders(await findDisk(diskId), { excluded: (await getSettings()).excluded })
@@ -686,7 +685,7 @@ ipcMain.handle('transfer:reveal', (_e, id, side) => {
 
 // ── lockup: archivio comune a tutte le app Fidati ────────────────────────────
 // La configurazione sta in una cartella con un nome fisso ("Fidati Lockup"), non in quella
-// dell'app: così Fidati e Fidati BK sullo stesso Mac usano lo stesso archivio.
+// dell'app: resta lo stesso anche se un giorno l'app cambiasse nome.
 const lockupHome = () => path.join(app.getPath('appData'), 'Fidati Lockup');
 const lockupCfgFile = () => path.join(lockupHome(), 'config.json');
 let lockupCfg = null;

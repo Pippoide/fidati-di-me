@@ -119,7 +119,7 @@ function Settings({ cfg, onCfg, bollini, onBollini, setError, setOk }) {
     <div className="max-w-2xl space-y-8">
       <section>
         <h2 className="font-display text-xl font-semibold">Dove sta l’archivio</h2>
-        <p className="mt-1 text-[13px] text-muted">Tutte le app Fidati (anche Fidati BK) leggono e scrivono nello stesso archivio. Su ogni Mac va configurato una volta.</p>
+        <p className="mt-1 text-[13px] text-muted">Ogni Mac con Fidati legge e scrive nello stesso archivio. Su ogni Mac va configurato una volta.</p>
         <div className="mt-4 space-y-2">
           {[
             ['folder', 'Cartella condivisa', 'Una cartella sul Mac, oppure dentro Google Drive o Dropbox sincronizzati (meglio con un account dello studio, non personale): ogni Mac che la sincronizza vede gli stessi lockup.'],

@@ -13,14 +13,8 @@ const { execFile, spawn } = require('child_process');
 const REPO = 'Pippoide/fidati-di-me';
 const API = `https://api.github.com/repos/${REPO}/releases`;
 
-/**
- * Canale di aggiornamento: 'stable' per Fidati, 'bk' per Fidati BK (branch Build_BK).
- * Lo imposta la build su GitHub nel package.json; ogni app segue solo le proprie release.
- */
-let CHANNEL = 'stable';
-try {
-  CHANNEL = require('../package.json').fidatiChannel || 'stable';
-} catch {}
+// Le vecchie release "Fidati BK" (tag …-bk, zip Fidati-BK-…) restano su GitHub ma non vanno
+// mai installate: c'è un'unica Fidati.
 const isBkTag = (tag) => /-bk$/i.test(String(tag));
 const isBkAsset = (name) => /^Fidati-BK-/i.test(name);
 const DOWNLOAD_PREFIX = `https://github.com/${REPO}/releases/download/`;
@@ -41,26 +35,16 @@ function isNewer(latest, current) {
   return false;
 }
 
-/** sceglie lo zip giusto (arm64 = Apple Silicon, x64 = Intel) e del canale giusto */
-function pickAsset(assets, arch, channel = 'stable') {
+/** sceglie lo zip giusto (arm64 = Apple Silicon, x64 = Intel) */
+function pickAsset(assets, arch) {
   return (assets || []).find(
-    (a) =>
-      a.name.endsWith(`-${arch}.zip`) &&
-      isBkAsset(a.name) === (channel === 'bk') &&
-      String(a.browser_download_url).startsWith(DOWNLOAD_PREFIX)
+    (a) => a.name.endsWith(`-${arch}.zip`) && !isBkAsset(a.name) && String(a.browser_download_url).startsWith(DOWNLOAD_PREFIX)
   );
 }
 
-/** l'ultima release del canale: stable = l'ultima "ufficiale", bk = l'ultima con tag …-bk */
-async function latestRelease(channel, fetchImpl) {
+/** l'ultima release "ufficiale" (le pre-release e le vecchie -bk non contano) */
+async function latestRelease(fetchImpl) {
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'Fidati' };
-  if (channel === 'bk') {
-    const res = await fetchImpl(`${API}?per_page=30`, { headers });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`GitHub ha risposto ${res.status}`);
-    const list = await res.json();
-    return (Array.isArray(list) ? list : []).find((r) => !r.draft && isBkTag(r.tag_name)) || null;
-  }
   const res = await fetchImpl(`${API}/latest`, { headers });
   if (res.status === 404) return null; // nessuna release ancora
   if (!res.ok) throw new Error(`GitHub ha risposto ${res.status}`);
@@ -69,12 +53,12 @@ async function latestRelease(channel, fetchImpl) {
 }
 
 /** Ritorna { current, latest, url, size, digest, page } oppure { current } se non c'è niente di nuovo. */
-async function check({ current, arch = process.arch, fetchImpl = fetch, channel = CHANNEL } = {}) {
-  const rel = await latestRelease(channel, fetchImpl);
+async function check({ current, arch = process.arch, fetchImpl = fetch } = {}) {
+  const rel = await latestRelease(fetchImpl);
   if (!rel) return { current };
-  const latest = String(rel.tag_name || '').replace(/^v/, '').replace(/-bk$/i, '');
+  const latest = String(rel.tag_name || '').replace(/^v/, '');
   if (!latest || !isNewer(latest, current)) return { current };
-  const asset = pickAsset(rel.assets, arch, channel);
+  const asset = pickAsset(rel.assets, arch);
   if (!asset) return { current };
   return {
     current,
@@ -167,4 +151,4 @@ async function prepare(update, { tmpDir, onProgress = () => {}, fetchImpl = fetc
   };
 }
 
-module.exports = { check, prepare, isNewer, pickAsset, REPO, CHANNEL };
+module.exports = { check, prepare, isNewer, pickAsset, REPO };

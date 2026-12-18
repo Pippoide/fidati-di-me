@@ -358,7 +358,7 @@ const mock = {
     throw new Error(`macOS non riesce ad aprire questo disco (${id}: formato non riconosciuto)`);
   },
   async info() {
-    return { name: 'Fidati BK', channel: 'bk', version: 'anteprima' };
+    return { name: 'Fidati', version: 'anteprima' };
   },
   async listFolders(diskId) {
     return foldersOf(diskId);
