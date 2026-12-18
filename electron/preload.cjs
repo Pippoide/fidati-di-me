@@ -38,6 +38,26 @@ contextBridge.exposeInMainWorld('fidati', {
       return () => ipcRenderer.removeListener('fidati:transfer-progress', fn);
     },
   },
+  lockup: {
+    config: () => ipcRenderer.invoke('lockup:config'),
+    setConfig: (cfg) => ipcRenderer.invoke('lockup:set-config', cfg),
+    pickFolder: () => ipcRenderer.invoke('lockup:pick-folder'),
+    clients: () => ipcRenderer.invoke('lockup:clients'),
+    createClient: (name) => ipcRenderer.invoke('lockup:create-client', name),
+    createProject: (c, name) => ipcRenderer.invoke('lockup:create-project', c, name),
+    project: (c, p) => ipcRenderer.invoke('lockup:project', c, p),
+    updateProject: (c, p, patch) => ipcRenderer.invoke('lockup:update-project', c, p, patch),
+    pickAsset: (c, p, kind) => ipcRenderer.invoke('lockup:pick-asset', c, p, kind),
+    asset: (c, p, kind) => ipcRenderer.invoke('lockup:asset', c, p, kind),
+    bollini: () => ipcRenderer.invoke('lockup:bollini'),
+    importBollini: () => ipcRenderer.invoke('lockup:import-bollini'),
+    removeBollino: (id) => ipcRenderer.invoke('lockup:remove-bollino', id),
+    load: (c, p, f, v) => ipcRenderer.invoke('lockup:load', c, p, f, v),
+    save: (c, p, f, data) => ipcRenderer.invoke('lockup:save', c, p, f, data),
+    remove: (c, p, f, v) => ipcRenderer.invoke('lockup:delete', c, p, f, v),
+    preview: (c, p, f, v) => ipcRenderer.invoke('lockup:preview', c, p, f, v),
+    download: (c, p, items) => ipcRenderer.invoke('lockup:download', c, p, items),
+  },
   onProgress: (cb) => {
     const fn = (_e, p) => cb(p);
     ipcRenderer.on('fidati:progress', fn);

@@ -169,6 +169,52 @@ Dalla scheda **Trasferimento ordinato** in alto copi i progetti da un disco (o c
 
 Ogni copia viene annotata in `~/Library/Application Support/Fidati/trasferimenti.log`. Prima di iniziare Fidati controlla che all'arrivo ci sia abbastanza spazio; puoi interrompere in qualsiasi momento (quanto già copiato resta).
 
+
+### Lockup
+
+Dalla scheda **Lockup** crei PNG con trasparenza che contengono **logo**, **scritta** (nel font del progetto) e **bollini**, posizionati dentro le *safe area* dei formati social. I lockup finiscono in un **archivio comune a tutte le app Fidati** (anche Fidati BK), diviso per **Cliente › Progetto › Formato › Variante**.
+
+1. **Cliente e progetto**: nella colonna a sinistra, *+ Nuovo cliente* e poi *+ Progetto*.
+2. **Materiali del progetto**: carica il **logo** (PNG con trasparenza o SVG) e il **font** (OTF, TTF, WOFF, WOFF2), scrivi la **scritta predefinita** e il suo colore. Valgono per tutti i lockup del progetto.
+3. **Nuovo lockup**: scegli un formato. L'editor applica le regole:
+   - **logo** in alto a sinistra, **scritta** in alto a destra, **bollini** in basso a sinistra, ognuno attaccato al suo angolo della safe area;
+   - le dimensioni partono proporzionate al formato; se due elementi si sovrappongono o uno non ci sta, si rimpiccioliscono da soli;
+   - poi sei libero: trascini gli elementi, cambi dimensione del logo, dimensione, spaziatura, interlinea, colore e allineamento della scritta, scegli i bollini (nell'ordine in cui li selezioni) e un altro angolo per ciascun elemento. **Nessun elemento può uscire dalla safe area**: trascinato fuori si ferma al bordo, ingrandito troppo non cresce più.
+   - in rosso le zone vietate, in giallo quelle in cui la piattaforma può coprire l'immagine (consentite ma segnalate).
+4. **Variante**: ogni formato può avere più varianti (es. *Con scritta*, *Senza scritta*, *VM14*). Salvando con un nome nuovo ne crei un'altra.
+5. **Esporta**: PNG trasparente in più misure (@0.5x, @1x, @2x, @3x e una larghezza su misura). *Salva nell'archivio* lo rende disponibile a tutti; *Scarica* salva i PNG in una cartella, divisi `Cliente/Progetto/Formato/Variante`.
+
+I **bollini** sono una libreria comune a tutti i clienti: si importano da *Archivio e bollini* (in basso a sinistra), per esempio dalla cartella `Documenti/Bollini`.
+
+**Formati e safe area** sono in `src/lib/formats.js`, misurati al pixel sulle immagini di riferimento (`Documenti/Social Safe Area`): 9:16 (TikTok/Snapchat/IG, IG Reels D+, TikTok D+), copertina Reels, 4:5, 3:4, copertina YouTube. Per aggiungere un formato basta un oggetto in più con i rettangoli della zona libera.
+
+#### Dove sta l'archivio
+
+Si sceglie in *Archivio e bollini*. La scelta vale per tutte le app Fidati di quel Mac (è salvata in `~/Library/Application Support/Fidati Lockup/config.json`).
+
+- **Cartella condivisa** (predefinita: `~/Library/Application Support/Fidati Lockup/Archivio`). Puoi indicare una cartella dentro **Google Drive** o **Dropbox** per Mac: ogni Mac che la sincronizza vede gli stessi lockup. Usa un account dello studio, non personale.
+- **Supabase** (gratuito, nessuna sincronizzazione di cartelle). Una volta sola:
+  1. crea un account su [supabase.com](https://supabase.com) con l'email dello studio e un nuovo progetto (piano *Free*);
+  2. in *SQL Editor* esegui:
+
+     ```sql
+     insert into storage.buckets (id, name, public) values ('lockup', 'lockup', false) on conflict do nothing;
+     create policy "fidati lockup lettura"  on storage.objects for select to anon using (bucket_id = 'lockup');
+     create policy "fidati lockup scrittura" on storage.objects for insert to anon with check (bucket_id = 'lockup');
+     create policy "fidati lockup modifica" on storage.objects for update to anon using (bucket_id = 'lockup');
+     create policy "fidati lockup elimina"  on storage.objects for delete to anon using (bucket_id = 'lockup');
+     ```
+  3. in *Project Settings → API* copia **Project URL** e la chiave **anon / publishable**;
+  4. in Fidati: *Archivio e bollini → Supabase*, incolla URL e chiave, **Collega e prova**. Fidati salva la configurazione solo se riesce davvero a scrivere, rileggere e cancellare un file di prova.
+
+  Da sapere: con queste regole chiunque abbia URL e chiave può leggere e scrivere nel bucket, quindi la chiave va tenuta dentro lo studio. Il piano gratuito ha 1 GB di spazio (un lockup @1x+@2x pesa in genere poche centinaia di KB) e mette in pausa i progetti inattivi da una settimana. Per evitarlo:
+  - ogni app Fidati collegata a Supabase manda un piccolo "battito" all'avvio e poi una volta al giorno (scrive `keepalive/app.json` nel bucket);
+  - il workflow `.github/workflows/supabase-keepalive.yml` fa lo stesso ogni 2 giorni da GitHub, anche se nessun Mac ha Fidati aperta. Basta aggiungere i secrets `SUPABASE_URL` e `SUPABASE_KEY` in *GitHub → Settings → Secrets and variables → Actions*. GitHub esegue i workflow programmati solo dal branch predefinito (`main`) e li sospende se il repository resta 60 giorni senza commit: in quel caso si riattivano dalla scheda *Actions*.
+
+  Se il progetto finisse comunque in pausa, si riattiva dalla dashboard di Supabase.
+
+L'archivio è fatto di file semplici (`clienti/<cliente>/<progetto>/lockup/<formato>/<variante>/…` con un `lockup.json` che descrive la composizione), quindi resta leggibile anche senza Fidati.
+
 ---
 
 ## Sicurezza
@@ -178,7 +224,8 @@ Ogni copia viene annotata in `~/Library/Application Support/Fidati/trasferimenti
 - Ogni file viene ricontrollato al momento dell'eliminazione: se non sta più sul disco analizzato (o il disco è stato scollegato), non si tocca.
 - I link simbolici non vengono mai seguiti, e l'analisi non entra in altri dischi montati dentro una cartella.
 - Il trasferimento ordinato legge soltanto la partenza; all'arrivo crea file con copia esclusiva (`COPYFILE_EXCL`), quindi un file esistente non si sovrascrive. Rifiuta destinazioni fuori dall'arrivo o dentro la partenza, e partenza e arrivo annidati l'una nell'altra.
-- L'app non chiede la password di amministratore e non si collega a internet.
+- Lockup: l'interfaccia manda solo identificativi (cliente, progetto, formato, variante) che vengono controllati prima di diventare un percorso o una chiave dell'archivio; nessuno può scrivere fuori dalla cartella dell'archivio. La chiave Supabase resta nel processo di sistema e non torna mai all'interfaccia.
+- L'app non chiede la password di amministratore. Si collega a internet solo per gli aggiornamenti e, se lo scegli, per l'archivio lockup su Supabase.
 
 Puoi verificare la logica su file finti, senza toccare nulla di reale:
 
@@ -205,9 +252,13 @@ fidati/
 │   │   ├── GroupCard.jsx   un gruppo con l'elenco delle voci
 │   │   ├── ConfirmDialog.jsx
 │   │   ├── Sidebar.jsx     scelta del disco e cartelle escluse
+│   │   ├── LockupView.jsx  lockup: clienti, progetti, archivio, impostazioni
+│   │   ├── LockupEditor.jsx editor di un lockup ed esportazione PNG
 │   │   └── UpdateBanner.jsx
 │   └── lib/
 │       ├── api.js          ponte verso il sistema + dati di esempio
+│       ├── formats.js      formati, safe area e regole di posizionamento
+│       ├── compose.js      misura e disegno dei lockup (anteprima = PNG)
 │       └── format.js       formattazione di byte e percorsi
 └── electron/               ── SISTEMA (Node) ──
     ├── main.cjs            finestra e comunicazione con l'interfaccia
@@ -216,6 +267,7 @@ fidati/
     ├── disks.cjs           dischi collegati e cartelle proposte
     ├── updater.cjs         aggiornamento da GitHub Releases
     ├── categories.cjs      gruppi, estensioni, regole Adobe
+    ├── lockup.cjs          archivio lockup (cartella o Supabase)
     └── selftest.cjs        test su file finti
 ```
 

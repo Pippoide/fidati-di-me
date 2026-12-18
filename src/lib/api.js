@@ -196,6 +196,101 @@ const mockTransfer = {
 };
 
 
+// ── lockup finti: archivio in memoria, si azzera ricaricando la pagina ──
+const enc = new TextEncoder();
+const svgBytes = (svg) => enc.encode(svg);
+const circle = (fill, label) =>
+  svgBytes(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><circle cx="100" cy="100" r="96" fill="${fill}"/><text x="100" y="125" font-family="Arial" font-weight="700" font-size="64" fill="#fff" text-anchor="middle">${label}</text></svg>`);
+const lk = {
+  cfg: { kind: 'folder', folder: '/Users/tu/Library/Application Support/Fidati Lockup/Archivio' },
+  clients: [{ id: 'rossi', name: 'Rossi Distribuzione', projects: [{ id: 'spot-estate', name: 'Spot Estate', text: 'DAL 12 MARZO\nSOLO AL CINEMA', color: '#ffffff', logo: { file: 'logo.svg' } }] }],
+  assets: {
+    'rossi/spot-estate/logo': svgBytes('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="220"><rect width="600" height="220" rx="24" fill="#b6f36a"/><text x="300" y="145" font-family="Arial" font-weight="900" font-size="110" fill="#0c0c0e" text-anchor="middle">ROSSI</text></svg>'),
+  },
+  bollini: [
+    { id: 'mic-6', name: 'IC-6+', file: 'mic-6.svg', bytes: circle('#22a44a', '6+') },
+    { id: 'mic-14', name: 'Opere14+', file: 'mic-14.svg', bytes: circle('#e8542a', '14+') },
+    { id: 'mic-18', name: 'Opere18+', file: 'mic-18.svg', bytes: circle('#d22', '18+') },
+    { id: 'violenza', name: 'Violenza', file: 'violenza.svg', bytes: circle('#4f5b66', 'V') },
+  ],
+  lockups: new Map(), // c/p → Map(f/v → doc)
+};
+const lkSlug = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'senza-nome';
+const lkProject = (c, p) => lk.clients.find((x) => x.id === c)?.projects.find((x) => x.id === p);
+const lkList = (c, p) => {
+  const k = `${c}/${p}`;
+  if (!lk.lockups.has(k)) lk.lockups.set(k, new Map());
+  return lk.lockups.get(k);
+};
+const mockLockup = {
+  async config() {
+    return lk.cfg;
+  },
+  async setConfig(cfg) {
+    await wait(500);
+    return (lk.cfg = cfg.kind === 'supabase' ? { kind: 'supabase', supabase: { url: cfg.supabase.url, bucket: cfg.supabase.bucket, hasKey: true } } : { ...lk.cfg, kind: 'folder' });
+  },
+  async pickFolder() {
+    return lk.cfg;
+  },
+  async clients() {
+    return structuredClone(lk.clients.map(({ id, name, projects }) => ({ id, name, projects })));
+  },
+  async createClient(name) {
+    const c = { id: lkSlug(name), name, projects: [] };
+    lk.clients.push(c);
+    return c;
+  },
+  async createProject(c, name) {
+    const p = { id: lkSlug(name), name, text: '', color: '#ffffff' };
+    lk.clients.find((x) => x.id === c).projects.push(p);
+    return p;
+  },
+  async project(c, p) {
+    const lockups = [...lkList(c, p).values()].map((d) => ({ format: d.format, variant: d.variant, name: d.variantName, updatedAt: d.updatedAt, by: 'tu', exports: d.exports }));
+    return { project: structuredClone(lkProject(c, p)), lockups };
+  },
+  async updateProject(c, p, patch) {
+    return structuredClone(Object.assign(lkProject(c, p), patch));
+  },
+  async pickAsset() {
+    return null;
+  },
+  async asset(c, p, kind) {
+    return lk.assets[`${c}/${p}/${kind}`] || null;
+  },
+  async bollini() {
+    return lk.bollini;
+  },
+  async importBollini() {
+    return { list: lk.bollini, added: [] };
+  },
+  async removeBollino(id) {
+    lk.bollini = lk.bollini.filter((b) => b.id !== id);
+    return lk.bollini;
+  },
+  async load(c, p, f, v) {
+    return structuredClone(lkList(c, p).get(`${f}/${v}`));
+  },
+  async save(c, p, f, { variantName, doc, files, preview }) {
+    await wait(300);
+    const v = lkSlug(variantName);
+    const exports = files.map((x) => ({ file: `${c}_${p}_${f}_${v}${x.suffix}.png`, width: x.width, height: x.height, label: x.suffix }));
+    const saved = { ...doc, format: f, variant: v, variantName, exports, updatedAt: new Date().toISOString(), preview };
+    lkList(c, p).set(`${f}/${v}`, saved);
+    return { format: f, variant: v, name: variantName, updatedAt: saved.updatedAt, by: 'tu', exports };
+  },
+  async remove(c, p, f, v) {
+    lkList(c, p).delete(`${f}/${v}`);
+  },
+  async preview(c, p, f, v) {
+    return lkList(c, p).get(`${f}/${v}`)?.preview || null;
+  },
+  async download(c, p, items) {
+    return { count: items.length * 2, folder: '/Users/tu/Desktop' };
+  },
+};
+
 const mock = {
   isMock: true,
   async listDisks() {
@@ -243,6 +338,7 @@ const mock = {
   },
   async installUpdate() {},
   transfer: mockTransfer,
+  lockup: mockLockup,
   onUpdateProgress() {
     return () => {};
   },

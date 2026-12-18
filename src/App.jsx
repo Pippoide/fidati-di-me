@@ -6,6 +6,7 @@ import ConfirmDialog from './components/ConfirmDialog';
 import UpdateBanner from './components/UpdateBanner';
 import Sidebar from './components/Sidebar';
 import TransferView from './components/TransferView';
+import LockupView from './components/LockupView';
 
 const LEVELS = [
   { id: 'safe', color: 'bg-safe', title: 'Si può eliminare', hint: 'Cache, log e file temporanei. È ciò che pulisce “Fidati di me”.' },
@@ -14,8 +15,12 @@ const LEVELS = [
 ];
 
 export default function App() {
-  const [mode, setMode] = useState('clean'); // clean | transfer
+  const [mode, setMode] = useState('clean'); // clean | transfer | lockup
   const [info, setInfo] = useState(null); // { name, channel, version }
+  const [lockupSeen, setLockupSeen] = useState(false);
+  useEffect(() => {
+    if (mode === 'lockup') setLockupSeen(true);
+  }, [mode]);
   useEffect(() => {
     api.info?.().then(setInfo).catch(() => {});
   }, []);
@@ -260,6 +265,7 @@ export default function App() {
               {[
                 ['clean', 'Pulizia'],
                 ['transfer', 'Trasferimento ordinato'],
+                ['lockup', 'Lockup'],
               ].map(([id, label]) => (
                 <button
                   key={id}
@@ -276,6 +282,8 @@ export default function App() {
           </div>
           {mode === 'transfer' ? (
             <p className="mt-1 text-[13px] text-muted">Copia i progetti da un disco all’altro, ognuno al suo posto.</p>
+          ) : mode === 'lockup' ? (
+            <p className="mt-1 text-[13px] text-muted">Logo, scritta e bollini in PNG trasparenti, dentro le safe area dei social.</p>
           ) : disk?.total ? (
             <div className="mt-2 w-72">
               <div className="h-1.5 overflow-hidden rounded-full bg-raised">
@@ -311,6 +319,13 @@ export default function App() {
         {mode === 'transfer' && <UpdateBanner />}
         <TransferView disks={disks} onRefreshDisks={refreshDisks} />
       </main>
+
+      {/* montata alla prima apertura e poi tenuta viva: un lockup in modifica non si perde cambiando scheda */}
+      {lockupSeen && (
+        <div className={`min-h-0 flex-1 ${mode === 'lockup' ? 'flex' : 'hidden'}`}>
+          <LockupView />
+        </div>
+      )}
 
       <div className={`flex min-h-0 flex-1 ${mode === 'clean' ? '' : 'hidden'}`}>
         <Sidebar
