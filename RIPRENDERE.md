@@ -61,7 +61,6 @@ Fidati è un'unica app Electron (niente più versioni BK) con cinque pannelli, t
 
 - [ ] Creare l'account Supabase con la mail dello studio (non personale).
 - [ ] Aggiungere su GitHub i secret `SUPABASE_URL` e `SUPABASE_KEY`.
-- [ ] Decidere se cancellare i branch remoti `Dev_BK` e `Build_BK`.
 - [ ] Graphic system: la facciata dell'interfaccia (v1.0.13) è su Figma, file **Fidati — UI**, pagina "Facciata · v1.0.13": https://www.figma.com/design/gjhyeyTk9MJlQmpZME0mWJ
   - sette schermate fatte solo di cornici e testi, senza componenti; i colori sono già legati alle variabili `color/*` del file;
   - da lì nascono componenti e stili, poi si riportano in `src/index.css` e nei componenti React;
