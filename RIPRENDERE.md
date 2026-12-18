@@ -57,9 +57,13 @@ Fidati è un'unica app Electron (niente più versioni BK) con cinque pannelli, t
 - Gli import ESM in `src/lib` usati dai test Node vogliono l'estensione (`./formats.js`).
 - Il PSD si può verificare aprendolo in Photoshop via `osascript … do javascript file`.
 
+## Regole
+
+- **Mai collegare in automatico l'email aziendale** (dello studio) a servizi, account, secret o configurazioni. Lo fa sempre l'utente a mano.
+
 ## Da fare / in sospeso
 
-- [ ] Creare l'account Supabase con la mail dello studio (non personale).
+- [ ] Creare l'account Supabase con la mail dello studio (non personale), **a mano**.
 - [ ] Aggiungere su GitHub i secret `SUPABASE_URL` e `SUPABASE_KEY`.
 - [ ] Graphic system: la facciata dell'interfaccia (v1.0.13) è su Figma, file **Fidati — UI**, pagina "Facciata · v1.0.13": https://www.figma.com/design/gjhyeyTk9MJlQmpZME0mWJ
   - sette schermate fatte solo di cornici e testi, senza componenti; i colori sono già legati alle variabili `color/*` del file;
