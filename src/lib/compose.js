@@ -50,7 +50,7 @@ export function measure(doc, assets, ctx = mctx()) {
     const left = Math.min(0, ...ms.map((m, i) => offs[i] - (m.actualBoundingBoxLeft || 0)));
     const right = Math.max(adv, ...ms.map((m, i) => offs[i] + (m.actualBoundingBoxRight || 0)));
     const offsets = offs.map((o) => o - left);
-    out.text = { x: text.x, y: text.y, w: Math.ceil(right - left), h: Math.ceil((lines.length - 1) * step + ascent + descent), lines, offsets, ascent, step };
+    out.text = { x: text.x, y: text.y, w: Math.ceil(right - left), h: Math.ceil((lines.length - 1) * step + ascent + descent), lines, offsets, ascent, step, adv, inkLeft: left };
   }
   const imgs = (bollini?.ids || []).map((id) => assets.bollini?.get(id)).filter(Boolean);
   if (bollini?.show && imgs.length) {

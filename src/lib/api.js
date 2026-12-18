@@ -314,6 +314,9 @@ const mockLockup = {
   async asset(c, p, kind, id) {
     return lk.assets[`${c}/${p}/${kind}${id ? `/${id}` : ''}`] || null;
   },
+  async fontInfo() {
+    return null;
+  },
   async renameLogo(c, p, id, name) {
     const pr = lkProject(c, p);
     const l = pr.logos.find((x) => x.id === id);

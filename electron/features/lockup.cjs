@@ -119,6 +119,7 @@ ipcMain.handle('lockup:asset', async (_e, c, p, kind, id) => {
   if (!['logo', 'font'].includes(kind)) throw new Error('Tipo di file non previsto');
   return (await arc()).getAsset(c, p, kind, id ? String(id) : undefined);
 });
+ipcMain.handle('lockup:font-info', async (_e, c, p) => (await arc()).fontInfo(c, p));
 ipcMain.handle('lockup:rename-logo', async (_e, c, p, id, name) => (await arc()).renameLogo(c, p, id, String(name || '')));
 ipcMain.handle('lockup:remove-logo', async (_e, c, p, id) => (await arc()).removeLogo(c, p, id));
 ipcMain.handle('lockup:load-variant', async (_e, c, p, v) => (await arc()).loadVariant(c, p, v));

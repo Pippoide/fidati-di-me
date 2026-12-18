@@ -30,16 +30,18 @@ function loadImage(bytes, type) {
 
 /** loghi (varianti) e font del progetto, pronti per il canvas */
 async function loadProjectAssets(c, project) {
-  const out = { logos: new Map(), logoList: [], fontFamily: null };
+  // sources: i file originali, che il PSD incorpora negli oggetti avanzati
+  const out = { logos: new Map(), logoList: [], fontFamily: null, fontPostScript: null, sources: { logos: new Map() } };
   const loaded = await Promise.all(
     (project.logos || []).map(async (l) => {
       const bytes = await api.lockup.asset(c, project.id, 'logo', l.id);
       const img = bytes && (await loadImage(bytes, mimeOf(l.file)).catch(() => null));
-      return img && { ...l, img, url: img.src };
+      return img && { ...l, img, url: img.src, bytes };
     })
   );
   for (const l of loaded.filter(Boolean)) {
     out.logos.set(l.id, l.img);
+    out.sources.logos.set(l.id, { bytes: l.bytes, name: `${l.name}.${l.file.split('.').pop()}` });
     out.logoList.push({ id: l.id, name: l.name, url: l.url });
   }
   if (project.font?.file) {
@@ -51,6 +53,7 @@ async function loadProjectAssets(c, project) {
       await face.load();
       document.fonts.add(face);
       out.fontFamily = family;
+      out.fontPostScript = (await api.lockup.fontInfo(c, project.id).catch(() => null))?.postscript || null;
     }
   }
   return out;
@@ -330,7 +333,7 @@ export default function LockupView() {
         const withImg = await Promise.all(
           list.filter((b) => b.bytes).map(async (b) => {
             const img = await loadImage(b.bytes, mimeOf(b.file)).catch(() => null);
-            return img && { id: b.id, name: b.name, img, url: img.src };
+            return img && { id: b.id, name: b.name, img, url: img.src, bytes: b.bytes, file: b.file };
           })
         );
         setBolliniRaw(withImg.filter(Boolean));
@@ -347,7 +350,15 @@ export default function LockupView() {
   }, [guard, refreshClients, refreshBollini]);
 
   const bolliniMap = useMemo(() => new Map(bolliniRaw.map((b) => [b.id, b.img])), [bolliniRaw]);
-  const fullAssets = useMemo(() => assets && { ...assets, bollini: bolliniMap }, [assets, bolliniMap]);
+  const fullAssets = useMemo(
+    () =>
+      assets && {
+        ...assets,
+        bollini: bolliniMap,
+        sources: { ...assets.sources, bollini: new Map(bolliniRaw.map((b) => [b.id, { bytes: b.bytes, name: `${b.name}.${(b.file || 'x.png').split('.').pop()}` }])) },
+      },
+    [assets, bolliniMap, bolliniRaw]
+  );
 
   const loadProject = useCallback(
     async (c, p) => {

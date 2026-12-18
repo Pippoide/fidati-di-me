@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { autoLayout, defaultDoc, deriveDoc, draw, drawSafeArea, measure, problems, renderPng, settle, warnings, withContent } from '../lib/compose';
 import { FORMATS, constrain, formatById, inside } from '../lib/formats';
 import { ALIGN, align, snap, snapTargets } from '../lib/arrange';
@@ -36,6 +36,9 @@ const NAMES = { logo: 'Logo', text: 'Scritta', bollini: 'Bollini' };
 const RULER = 20; // spessore dei righelli, px schermo
 const GUIDE_HIT = 4; // px schermo per prendere una guida
 const SNAP_PX = 6; // px schermo di aggancio
+const PAD = 24; // margine attorno al disegno, px schermo
+const ZOOM_MAX = 8; // 800%: un pixel del formato = 8 px schermo
+const MAX_BACKING = 36e6; // pixel massimi del canvas dell'anteprima (oltre, l'anteprima si ingrandisce a blocchi)
 
 const btn = 'rounded-lg border border-line px-3 py-1.5 text-[12px] hover:bg-raised disabled:opacity-50';
 const primary = 'rounded-lg bg-safe px-5 py-2 text-[13px] font-semibold text-ink hover:brightness-110 disabled:opacity-50';
@@ -108,8 +111,9 @@ function AlignIcon({ how }) {
 /** passo dei righelli: la tacca principale almeno ogni ~70 px schermo */
 const rulerStep = (k) => [10, 20, 50, 100, 200, 250, 500, 1000, 2000].find((s) => s * k >= 70) || 5000;
 
-function drawRuler(c, horizontal, length, k, dpr) {
-  if (!c) return;
+/** righello lungo `length` px schermo; `offset` = dove cade lo 0 del formato, in px dal suo inizio */
+function drawRuler(c, horizontal, length, k, dpr, offset) {
+  if (!c || length <= 0) return;
   c.width = Math.round((horizontal ? length : RULER) * dpr);
   c.height = Math.round((horizontal ? RULER : length) * dpr);
   const ctx = c.getContext('2d');
@@ -121,10 +125,11 @@ function drawRuler(c, horizontal, length, k, dpr) {
   ctx.font = '9px -apple-system, sans-serif';
   const major = rulerStep(k);
   const minor = major / 5;
-  const total = length / k;
+  const from = Math.floor(-offset / k / minor) * minor;
+  const to = (length - offset) / k;
   ctx.beginPath();
-  for (let v = 0; v <= total + 0.5; v += minor) {
-    const p = Math.round(v * k) + 0.5;
+  for (let v = from; v <= to + minor; v += minor) {
+    const p = Math.round(offset + v * k) + 0.5;
     const isMajor = Math.abs(v / major - Math.round(v / major)) < 1e-6;
     const len = isMajor ? RULER : 5;
     if (horizontal) {
@@ -187,9 +192,43 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const k = Math.min((box.w - RULER) / format.w, (box.h - RULER) / format.h) || 0.1; // px schermo per px del formato
+  // zoom: null = adatta alla finestra; altrimenti px schermo per px del formato (1 = 100%)
+  const [zoom, setZoom] = useState(null);
+  const fitK = Math.max(0.01, Math.min((box.w - PAD * 2) / format.w, (box.h - PAD * 2) / format.h)) || 0.1;
+  const minK = Math.min(fitK, 0.1);
+  const k = zoom ?? fitK; // px schermo per px del formato
   const viewW = Math.floor(format.w * k);
   const viewH = Math.floor(format.h * k);
+  const anchor = useRef(null);
+  /** zoom attorno a un punto dello schermo (di solito il puntatore; senza, il centro della vista) */
+  const zoomTo = (next, clientX, clientY) => {
+    const el = wrapRef.current;
+    const c = canvasRef.current;
+    if (!el || !c) return;
+    const nk = Math.min(ZOOM_MAX, Math.max(minK, next));
+    const vr = el.getBoundingClientRect();
+    const cx = clientX ?? vr.left + vr.width / 2;
+    const cy = clientY ?? vr.top + vr.height / 2;
+    const r = c.getBoundingClientRect();
+    anchor.current = { fx: (cx - r.left) / k, fy: (cy - r.top) / k, cx, cy };
+    setZoom(Math.abs(nk - fitK) < 1e-3 ? null : nk);
+  };
+  const fit = () => {
+    anchor.current = null;
+    setZoom(null);
+  };
+  // dopo lo zoom: il punto sotto il puntatore resta sotto il puntatore
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    anchor.current = null;
+    const el = wrapRef.current;
+    const c = canvasRef.current;
+    if (!a || !el || !c) return;
+    const r = c.getBoundingClientRect();
+    el.scrollLeft += r.left + a.fx * k - a.cx;
+    el.scrollTop += r.top + a.fy * k - a.cy;
+  }, [k]);
+  const zoomStep = (dir, x, y) => zoomTo(dir > 0 ? k * 1.25 : k / 1.25, x, y);
 
   const m = useMemo(() => measure(doc, assets), [doc, assets]);
   const errs = useMemo(() => problems(format, doc, assets), [format, doc, assets]);
@@ -216,6 +255,7 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
     if (!docs[id]) setDocs((all) => ({ ...all, [id]: deriveDoc(format, doc, to, assets) }));
     setExportSet((s) => new Set(s).add(id));
     setFormatId(id);
+    setZoom(null);
     setSelection([]);
     setHint(null);
   };
@@ -231,8 +271,11 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
     const c = canvasRef.current;
     if (!c) return;
     const dpr = window.devicePixelRatio || 1;
-    c.width = Math.round(viewW * dpr);
-    c.height = Math.round(viewH * dpr);
+    // ingrandito molto, il canvas non può crescere all'infinito: si limita la risoluzione interna
+    const r = Math.min(dpr, Math.sqrt(MAX_BACKING / Math.max(1, viewW * viewH)));
+    c.width = Math.max(1, Math.round(viewW * r));
+    c.height = Math.max(1, Math.round(viewH * r));
+    c.style.imageRendering = k >= 2 ? 'pixelated' : 'auto';
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, c.width, c.height);
     const s = c.width / format.w;
@@ -301,11 +344,18 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
     ctx.restore();
   });
 
-  useEffect(() => {
+  // righelli fissi ai bordi della vista: seguono scorrimento e zoom
+  const paintRulers = () => {
+    const el = wrapRef.current;
+    const c = canvasRef.current;
+    if (!el || !c) return;
     const dpr = window.devicePixelRatio || 1;
-    drawRuler(topRulerRef.current, true, viewW, k, dpr);
-    drawRuler(leftRulerRef.current, false, viewH, k, dpr);
-  }, [viewW, viewH, k]);
+    const vr = el.getBoundingClientRect();
+    const r = c.getBoundingClientRect();
+    drawRuler(topRulerRef.current, true, vr.width, k, dpr, r.left - vr.left);
+    drawRuler(leftRulerRef.current, false, vr.height, k, dpr, r.top - vr.top);
+  };
+  useEffect(paintRulers);
 
   // ── puntatore ──
   const toFormat = (e) => {
@@ -350,6 +400,14 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
     setGuides({ ...guides, [d.axis]: list });
   };
 
+  const space = useRef(false);
+  /** barra spaziatrice + trascina (o tasto centrale), ovunque nella vista: sposta la vista */
+  const startPan = (e) => {
+    if (!(space.current || e.button === 1)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    drag.current = { kind: 'pan', x: e.clientX, y: e.clientY, sl: wrapRef.current.scrollLeft, st: wrapRef.current.scrollTop };
+  };
   const onDown = (e) => {
     const p = toFormat(e);
     const g = hitGuide(p);
@@ -372,12 +430,17 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
 
   /** cursore: sopra una guida diventa una freccia di spostamento */
   const onHover = (e) => {
-    if (drag.current) return;
+    if (drag.current || space.current) return;
     const g = hitGuide(toFormat(e));
     canvasRef.current.style.cursor = g ? (g.axis === 'v' ? 'col-resize' : 'row-resize') : '';
   };
   const onMove = (e) => {
     const d = drag.current;
+    if (d.kind === 'pan') {
+      wrapRef.current.scrollLeft = d.sl - (e.clientX - d.x);
+      wrapRef.current.scrollTop = d.st - (e.clientY - d.y);
+      return;
+    }
     if (d.kind === 'guide') return moveGuide(e);
     const p = toFormat(e);
     let dx = p.x - d.start.x;
@@ -417,9 +480,23 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
     setSnapLines(null);
   };
 
+  // rotella: con pizzico sul trackpad, ⌘/ctrl o ⌥ fa zoom; altrimenti scorre
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const onWheel = (e) => {
+      if (!(e.ctrlKey || e.metaKey || e.altKey)) return;
+      e.preventDefault();
+      const f = Math.exp(-e.deltaY * (e.ctrlKey && !e.metaKey ? 0.01 : 0.002));
+      live.current.zoomTo(live.current.k * f, e.clientX, e.clientY);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
   // il trascinamento si segue su tutta la finestra: guide e elementi continuano anche fuori dal disegno
   const live = useRef(null);
-  live.current = { onMove, onUp };
+  live.current = { onMove, onUp, zoomTo, k };
   useEffect(() => {
     const mv = (e) => drag.current && live.current.onMove(e);
     const up = (e) => drag.current && live.current.onUp(e);
@@ -436,7 +513,24 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
   // frecce: spostano la selezione di 1 px (10 con ⇧); Esc deseleziona
   useEffect(() => {
     const onKey = (e) => {
+      // zoom: ⌘+ ⌘− ⌘0 (adatta) ⌘1 (100%)
+      if (e.metaKey || e.ctrlKey) {
+        const z = { '+': 1, '=': 1, '-': -1, '0': 0, 1: 100 }[e.key];
+        if (z === undefined) return;
+        e.preventDefault();
+        if (z === 0) return fit();
+        if (z === 100) return zoomTo(1);
+        return zoomStep(z);
+      }
       if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+      if (e.key === ' ' || e.code === 'Space') {
+        e.preventDefault();
+        if (!space.current) {
+          space.current = true;
+          canvasRef.current.style.cursor = 'grab';
+        }
+        return;
+      }
       if (e.key === 'Escape') return setSelection([]);
       const step = e.shiftKey ? 10 : 1;
       const dd = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
@@ -449,8 +543,17 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
         if (ok) setPositions({ [sel[0]]: { x: Math.round(ok.x), y: Math.round(ok.y) } });
       } else if (moved.every((b) => inside(b, format.safe))) setPositions(Object.fromEntries(sel.map((s, i) => [s, { x: moved[i].x, y: moved[i].y }])));
     };
+    const onKeyUp = (e) => {
+      if (e.key !== ' ' && e.code !== 'Space') return;
+      space.current = false;
+      if (canvasRef.current) canvasRef.current.style.cursor = '';
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   });
 
   const doAlign = (how) => {
@@ -558,6 +661,23 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
               </button>
             ))}
           </div>
+          <div className="flex items-center rounded-lg border border-line p-0.5 text-muted" role="group" aria-label="Zoom">
+            <button className="grid h-6 w-6 place-content-center rounded-md hover:bg-raised hover:text-text" aria-label="Riduci" title="Riduci (⌘−)" onClick={() => zoomStep(-1)}>
+              −
+            </button>
+            <span className="w-12 text-center tabular-nums text-text" aria-live="polite">
+              {Math.round(k * 100)}%
+            </span>
+            <button className="grid h-6 w-6 place-content-center rounded-md hover:bg-raised hover:text-text" aria-label="Ingrandisci" title="Ingrandisci (⌘+)" onClick={() => zoomStep(1)}>
+              +
+            </button>
+            <button className={`ml-1 rounded-md px-2 py-0.5 hover:bg-raised hover:text-text ${zoom == null ? 'text-text' : ''}`} title="Adatta alla finestra (⌘0)" onClick={fit}>
+              Adatta
+            </button>
+            <button className={`rounded-md px-2 py-0.5 hover:bg-raised hover:text-text ${zoom === 1 ? 'text-text' : ''}`} title="Dimensione reale (⌘1)" onClick={() => zoomTo(1)}>
+              100%
+            </button>
+          </div>
           <div className="ml-auto flex flex-wrap items-center gap-3 text-muted">
             <label className="flex items-center gap-1.5">
               <input type="checkbox" checked={showSafe} onChange={(e) => setShowSafe(e.target.checked)} /> Safe area
@@ -582,36 +702,39 @@ export default function LockupEditor({ project, assets, bollini, logos, initial,
             </div>
           </div>
         </div>
-        <div ref={wrapRef} className="relative min-h-0 flex-1">
-          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ width: viewW + RULER, height: viewH + RULER }}>
-            <div className="absolute left-0 top-0 bg-panel" style={{ width: RULER, height: RULER }} />
-            <canvas
-              ref={topRulerRef}
-              aria-label="Righello orizzontale: trascina verso il basso per creare una guida"
-              className="absolute top-0 cursor-row-resize"
-              style={{ left: RULER, width: viewW, height: RULER }}
-              onPointerDown={(e) => startGuide(e, 'h')}
-            />
-            <canvas
-              ref={leftRulerRef}
-              aria-label="Righello verticale: trascina verso destra per creare una guida"
-              className="absolute left-0 cursor-col-resize"
-              style={{ top: RULER, width: RULER, height: viewH }}
-              onPointerDown={(e) => startGuide(e, 'v')}
-            />
-            <canvas
-              ref={canvasRef}
-              role="img"
-              aria-label={`Anteprima del lockup ${format.label}`}
-              className={`absolute shadow-[0_0_0_1px_#2a2a30] ${bgClass}`}
-              style={{ left: RULER, top: RULER, width: viewW, height: viewH }}
-              onPointerDown={onDown}
-              onPointerMove={onHover}
-            />
+        <div className="relative min-h-0 flex-1">
+          {/* righelli fissi ai bordi della vista */}
+          <div className="absolute left-0 top-0 z-10 bg-[#151518]" style={{ width: RULER, height: RULER }} />
+          <canvas
+            ref={topRulerRef}
+            aria-label="Righello orizzontale: trascina verso il basso per creare una guida"
+            className="absolute top-0 z-10 cursor-row-resize"
+            style={{ left: RULER, right: 0, height: RULER, width: `calc(100% - ${RULER}px)` }}
+            onPointerDown={(e) => startGuide(e, 'h')}
+          />
+          <canvas
+            ref={leftRulerRef}
+            aria-label="Righello verticale: trascina verso destra per creare una guida"
+            className="absolute left-0 z-10 cursor-col-resize"
+            style={{ top: RULER, bottom: 0, width: RULER, height: `calc(100% - ${RULER}px)` }}
+            onPointerDown={(e) => startGuide(e, 'v')}
+          />
+          <div ref={wrapRef} className="absolute overflow-auto" style={{ left: RULER, top: RULER, right: 0, bottom: 0 }} onScroll={paintRulers} onPointerDownCapture={startPan}>
+            <div className="flex items-center justify-center" style={{ width: Math.max(box.w, viewW + PAD * 2), height: Math.max(box.h, viewH + PAD * 2) }}>
+              <canvas
+                ref={canvasRef}
+                role="img"
+                aria-label={`Anteprima del lockup ${format.label}`}
+                className={`flex-none shadow-[0_0_0_1px_#2a2a30] ${bgClass}`}
+                style={{ width: viewW, height: viewH }}
+                onPointerDown={onDown}
+                onPointerMove={onHover}
+              />
+            </div>
           </div>
         </div>
         <p className="mt-2 text-[11px] text-muted">
-          Clic per selezionare, ⇧ + clic per più elementi. Trascina dai righelli per creare una guida, trascinala fuori per toglierla. ⌥ mentre trascini: senza aggancio. Frecce: 1 px, ⇧ + frecce: 10 px.
+          Clic per selezionare, ⇧ + clic per più elementi. Trascina dai righelli per creare una guida, trascinala fuori per toglierla. ⌥ mentre trascini: senza aggancio. Frecce: 1 px, ⇧ + frecce: 10 px. Zoom: pizzico, ⌘ + rotella o ⌘+ ⌘−, ⌘0 adatta, ⌘1 100%; spazio + trascina per spostare la vista.
         </p>
       </div>
 

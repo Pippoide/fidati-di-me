@@ -4,7 +4,7 @@
  * aggiornamenti. I comandi di ogni pannello stanno in electron/features/ e vengono caricati
  * solo se il pannello è acceso in features.json.
  */
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu } = require('electron');
 const path = require('path');
 const fsp = require('fs').promises;
 const { listDisks, listFolders, onDisk } = require('./disks.cjs');
@@ -111,5 +111,25 @@ ipcMain.handle('fidati:update-install', async () => {
   app.quit();
 });
 
-app.whenReady().then(createWindow);
+/**
+ * Menu dell'app senza lo zoom dell'intera finestra: ⌘+ ⌘− ⌘0 servono allo zoom dell'editor dei lockup.
+ * Restano Modifica (copia, incolla…) e Finestra.
+ */
+function setMenu() {
+  const view = [{ role: 'togglefullscreen', label: 'Schermo intero' }];
+  if (!app.isPackaged) view.unshift({ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' });
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+      { role: 'editMenu' },
+      { label: 'Vista', submenu: view },
+      { role: 'windowMenu' },
+    ])
+  );
+}
+
+app.whenReady().then(() => {
+  setMenu();
+  createWindow();
+});
 app.on('window-all-closed', () => app.quit());

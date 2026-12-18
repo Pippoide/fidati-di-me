@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld('fidati', {
     updateProject: (c, p, patch) => ipcRenderer.invoke('lockup:update-project', c, p, patch),
     pickAsset: (c, p, kind) => ipcRenderer.invoke('lockup:pick-asset', c, p, kind),
     asset: (c, p, kind, id) => ipcRenderer.invoke('lockup:asset', c, p, kind, id),
+    fontInfo: (c, p) => ipcRenderer.invoke('lockup:font-info', c, p),
     renameLogo: (c, p, id, name) => ipcRenderer.invoke('lockup:rename-logo', c, p, id, name),
     removeLogo: (c, p, id) => ipcRenderer.invoke('lockup:remove-logo', c, p, id),
     loadVariant: (c, p, v) => ipcRenderer.invoke('lockup:load-variant', c, p, v),

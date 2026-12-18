@@ -264,6 +264,58 @@ async function exercise(store, label) {
   assert.strictEqual(A.snap({ x: 488, y: 700, w: 100, h: 50 }, t, 6).x, 490);
   console.log('  ✓ allineamento e aggancio');
 
+  // 5. nomi dei font (per i livelli di testo del PSD): TTF, WOFF e WOFF2 costruiti dallo stesso TTF
+  const { fontNames } = require('./fontname.cjs');
+  const zlib = require('zlib');
+  const ttf = fs.readFileSync('/System/Library/Fonts/Supplemental/Arial Bold.ttf');
+  const want = { postscript: 'Arial-BoldMT', family: 'Arial', style: 'Bold', full: 'Arial Bold' };
+  assert.deepStrictEqual(fontNames(ttf), want);
+  const n = ttf.readUInt16BE(4);
+  const tabs = [...Array(n)].map((_, i) => {
+    const o = 12 + i * 16;
+    return { tag: ttf.toString('latin1', o, o + 4), data: ttf.subarray(ttf.readUInt32BE(o + 8), ttf.readUInt32BE(o + 8) + ttf.readUInt32BE(o + 12)) };
+  });
+  // WOFF 1: tabelle compresse con zlib
+  const parts = [];
+  const head = Buffer.alloc(44 + n * 20);
+  head.write('wOFF', 0, 'latin1');
+  head.writeUInt16BE(n, 12);
+  let off = head.length;
+  tabs.forEach((t, i) => {
+    const z = zlib.deflateSync(t.data);
+    const use = z.length < t.data.length ? z : t.data;
+    const o = 44 + i * 20;
+    head.write(t.tag, o, 'latin1');
+    head.writeUInt32BE(off, o + 4);
+    head.writeUInt32BE(use.length, o + 8);
+    head.writeUInt32BE(t.data.length, o + 12);
+    const pad = Buffer.alloc((4 - (use.length % 4)) % 4);
+    parts.push(use, pad);
+    off += use.length + pad.length;
+  });
+  assert.deepStrictEqual(fontNames(Buffer.concat([head, ...parts])), want);
+  // WOFF2: tutte le tabelle senza trasformazione (glyf/loca con versione 3), un unico blocco brotli
+  const TAGS = ['cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'post', 'cvt ', 'fpgm', 'glyf', 'loca', 'prep'];
+  const b128 = (v) => {
+    const out = [];
+    do out.unshift((v & 0x7f) | (out.length ? 0x80 : 0)); while ((v >>>= 7));
+    return Buffer.from(out);
+  };
+  const dir = Buffer.concat(tabs.map((t) => {
+    const k = TAGS.indexOf(t.tag);
+    const ver = t.tag === 'glyf' || t.tag === 'loca' ? 3 : 0;
+    return Buffer.concat([k >= 0 ? Buffer.from([k | (ver << 6)]) : Buffer.concat([Buffer.from([0x3f]), Buffer.from(t.tag, 'latin1')]), b128(t.data.length)]);
+  }));
+  const comp = zlib.brotliCompressSync(Buffer.concat(tabs.map((t) => t.data)));
+  const h2 = Buffer.alloc(48);
+  h2.write('wOF2', 0, 'latin1');
+  h2.writeUInt32BE(0x00010000, 4);
+  h2.writeUInt16BE(n, 12);
+  h2.writeUInt32BE(comp.length, 20);
+  assert.deepStrictEqual(fontNames(Buffer.concat([h2, dir, comp])), want);
+  assert.throws(() => fontNames(Buffer.from('nope')), /non valido/);
+  console.log('  ✓ nomi dei font (TTF, WOFF, WOFF2)');
+
   fs.rmSync(root, { recursive: true, force: true });
   console.log('✓ Lockup: tutti i controlli superati');
 })().catch((err) => {

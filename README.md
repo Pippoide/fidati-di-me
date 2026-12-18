@@ -238,10 +238,14 @@ Dalla scheda **Lockup** crei PNG con trasparenza che contengono **logo**, **scri
    - le dimensioni seguono quelle del formato da cui arrivi, in proporzione; se due elementi si sovrappongono o uno non ci sta, si rimpiccioliscono da soli;
    - poi sei libero: scegli quale logo usare, trascini gli elementi, cambi dimensione del logo, dimensione, spaziatura, interlinea, colore e allineamento della scritta, scegli i bollini (nell'ordine in cui li selezioni) e un altro angolo per ciascun elemento. **Nessun elemento può uscire dalla safe area**: trascinato fuori si ferma al bordo, ingrandito troppo non cresce più;
    - in rosso le zone vietate, in giallo quelle in cui la piattaforma può coprire l'immagine (consentite ma segnalate).
-4. **Allineamento**: clic su un elemento per selezionarlo, ⇧ + clic per selezionarne altri. La barra sopra il disegno allinea a sinistra, al centro, a destra, in alto, al centro, in basso, e distribuisce (con tre elementi). Con un solo elemento selezionato si allinea alla safe area. Le frecce spostano di 1 px (⇧: 10 px).
-5. **Righelli e guide**: trascina dal righello in alto o a sinistra per creare una guida; trascinala fuori dal disegno per toglierla. Gli elementi si **agganciano** a guide, bordi della safe area, centro del formato e agli altri elementi (⌥ mentre trascini per non agganciare; si può anche spegnere). Le guide sono di ogni formato e finiscono nel PSD.
-6. **Variante**: un lockup ha un nome (es. *Con scritta*, *Senza scritta*, *VM14*). Salvando con un nome nuovo ne crei un altro.
-7. **Esporta**: spunta i **formati** da esportare (quelli che apri si spuntano da soli) e scegli cosa: PNG trasparente in più misure (@0.5x, @1x, @2x, @3x e una larghezza su misura) e/o **PSD a 72 dpi**. Il PSD ha un livello per elemento (logo, scritta), i bollini in un gruppo con un livello ciascuno, le guide dell'editor e in cima il livello *Safe area (riferimento)*, **spento**. I livelli sono pixel: la scritta è già nel font del progetto e non serve averlo installato. *Salva nell'archivio* salva tutti i formati spuntati in una volta; *Scarica* salva i file in una cartella, divisi `Cliente/Progetto/Formato/Variante`.
+4. **Zoom**: pizzico sul trackpad, ⌘ (o ⌥) + rotella, oppure ⌘+ e ⌘−, sempre attorno al puntatore; ⌘0 adatta alla finestra, ⌘1 dimensione reale (100%). I pulsanti sono sopra il disegno. Da ingrandito, **spazio + trascina** (o il tasto centrale del mouse) sposta la vista; i righelli restano fissi ai bordi e seguono zoom e scorrimento.
+5. **Allineamento**: clic su un elemento per selezionarlo, ⇧ + clic per selezionarne altri. La barra sopra il disegno allinea a sinistra, al centro, a destra, in alto, al centro, in basso, e distribuisce (con tre elementi). Con un solo elemento selezionato si allinea alla safe area. Le frecce spostano di 1 px (⇧: 10 px).
+6. **Righelli e guide**: trascina dal righello in alto o a sinistra per creare una guida; trascinala fuori dal disegno per toglierla. Gli elementi si **agganciano** a guide, bordi della safe area, centro del formato e agli altri elementi (⌥ mentre trascini per non agganciare; si può anche spegnere). Le guide sono di ogni formato e finiscono nel PSD.
+7. **Variante**: un lockup ha un nome (es. *Con scritta*, *Senza scritta*, *VM14*). Salvando con un nome nuovo ne crei un altro.
+8. **Esporta**: spunta i **formati** da esportare (quelli che apri si spuntano da soli) e scegli cosa: PNG trasparente in più misure (@0.5x, @1x, @2x, @3x e una larghezza su misura) e/o **PSD a 72 dpi**. Il PSD è fatto per lavorarci in Photoshop, **senza nulla di rasterizzato**:
+   - **logo e bollini sono oggetti avanzati** con dentro il file originale (SVG come oggetto vettoriale, PNG alla sua risoluzione piena): si ridimensionano senza perdere qualità;
+   - **la scritta è un livello di testo modificabile**, nel font del progetto (riconosciuto dal file del font, anche WOFF/WOFF2), con corpo, interlinea, spaziatura, colore e allineamento dell'editor. Per vederla nel font giusto il font va installato sul Mac; all'apertura Photoshop può chiedere di aggiornare i livelli di testo: rispondi *Aggiorna*;
+   - i bollini sono in un gruppo, uno per livello; le guide dell'editor diventano guide di Photoshop; in cima c'è il livello *Safe area (riferimento)*, **spento**. *Salva nell'archivio* salva tutti i formati spuntati in una volta; *Scarica* salva i file in una cartella, divisi `Cliente/Progetto/Formato/Variante`.
 
 Nella scheda del progetto ogni lockup è una scheda con tutti i suoi formati: clic sul nome di un formato per vederne l'anteprima, *Modifica* per riaprirlo nell'editor con tutti i formati, *Scarica tutto* per i file di tutti i formati.
 
@@ -334,7 +338,7 @@ fidati/
 │       ├── formats.js      Lockup: formati, safe area e regole di posizionamento
 │       ├── compose.js      Lockup: misura e disegno (anteprima = PNG), più formati
 │       ├── arrange.js      Lockup: allineamento e aggancio
-│       ├── psd.js          Lockup: esportazione PSD a livelli
+│       ├── psd.js          Lockup: PSD con oggetti avanzati e testo modificabile
 │       └── format.js       formattazione di byte e percorsi
 └── electron/               ── SISTEMA (Node) ──
     ├── main.cjs            finestra, comandi comuni (dischi, cartelle), aggiornamenti
@@ -358,6 +362,7 @@ fidati/
     ├── journal.cjs         Cronologia: registro persistente e ripristino
     ├── transfer.cjs        Trasferimento: struttura, piano e copia
     ├── lockup.cjs          Lockup: archivio (cartella o Supabase)
+    ├── fontname.cjs        Lockup: nome PostScript del font (per il testo nel PSD)
     ├── selftest.cjs        test su file finti
     ├── lockup-selftest.cjs test dell'archivio lockup e delle regole
     └── panels-selftest.cjs test dell'architettura a pannelli

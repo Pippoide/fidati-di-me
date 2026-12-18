@@ -1,4 +1,5 @@
 'use strict';
+const { fontNames } = require('./fontname.cjs');
 /**
  * Archivio dei lockup, comune a tutte le app Fidati.
  *
@@ -389,6 +390,17 @@ function archive(store, { author = os.userInfo().username } = {}) {
     return writeProject(c, p, { ...meta, [kind]: info });
   }
 
+  /** nomi del font del progetto (PostScript per i livelli di testo del PSD), null se non c'è */
+  async function fontInfo(c, p) {
+    const bytes = await getAsset(c, p, 'font');
+    if (!bytes) return null;
+    try {
+      return fontNames(bytes);
+    } catch {
+      return null;
+    }
+  }
+
   /** font, oppure un logo (id; senza id il primo) */
   async function getAsset(c, p, kind, id) {
     const meta = await getProject(c, p);
@@ -537,6 +549,7 @@ function archive(store, { author = os.userInfo().username } = {}) {
     setAsset,
     getAsset,
     addLogos,
+    fontInfo,
     renameLogo,
     removeLogo,
     loadVariant,
