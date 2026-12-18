@@ -232,14 +232,18 @@ Ogni copia viene annotata in `~/Library/Application Support/Fidati/trasferimenti
 Dalla scheda **Lockup** crei PNG con trasparenza che contengono **logo**, **scritta** (nel font del progetto) e **bollini**, posizionati dentro le *safe area* dei formati social. I lockup finiscono in un **archivio comune a tutti i Mac con Fidati**, diviso per **Cliente › Progetto › Formato › Variante**.
 
 1. **Cliente e progetto**: nella colonna a sinistra, *+ Nuovo cliente* e poi *+ Progetto*.
-2. **Materiali del progetto**: carica il **logo** (PNG con trasparenza o SVG) e il **font** (OTF, TTF, WOFF, WOFF2), scrivi la **scritta predefinita** e il suo colore. Valgono per tutti i lockup del progetto.
-3. **Nuovo lockup**: scegli un formato. L'editor applica le regole:
+2. **Materiali del progetto**: carica uno o più **loghi** (PNG con trasparenza o SVG; si possono scegliere più file insieme): sono le varianti del logo, per esempio positivo, negativo, orizzontale, marchio. Il nome viene dal file e si cambia con un clic. Poi il **font** (OTF, TTF, WOFF, WOFF2), la **scritta predefinita** e il suo colore. Valgono per tutti i lockup del progetto.
+3. **Nuovo lockup**: l'editor si apre sul 9:16; **il formato si sceglie e si cambia nell'editor**, nella colonna *Formati*. Un lockup ha una versione per ogni formato: testo, logo scelto, bollini e colori sono gli stessi ovunque (cambiati in un formato, cambiano in tutti), posizioni e dimensioni no. Un formato aperto per la prima volta parte dalle regole:
    - **logo** in alto a sinistra, **scritta** in alto a destra, **bollini** in basso a sinistra, ognuno attaccato al suo angolo della safe area;
-   - le dimensioni partono proporzionate al formato; se due elementi si sovrappongono o uno non ci sta, si rimpiccioliscono da soli;
-   - poi sei libero: trascini gli elementi, cambi dimensione del logo, dimensione, spaziatura, interlinea, colore e allineamento della scritta, scegli i bollini (nell'ordine in cui li selezioni) e un altro angolo per ciascun elemento. **Nessun elemento può uscire dalla safe area**: trascinato fuori si ferma al bordo, ingrandito troppo non cresce più.
+   - le dimensioni seguono quelle del formato da cui arrivi, in proporzione; se due elementi si sovrappongono o uno non ci sta, si rimpiccioliscono da soli;
+   - poi sei libero: scegli quale logo usare, trascini gli elementi, cambi dimensione del logo, dimensione, spaziatura, interlinea, colore e allineamento della scritta, scegli i bollini (nell'ordine in cui li selezioni) e un altro angolo per ciascun elemento. **Nessun elemento può uscire dalla safe area**: trascinato fuori si ferma al bordo, ingrandito troppo non cresce più;
    - in rosso le zone vietate, in giallo quelle in cui la piattaforma può coprire l'immagine (consentite ma segnalate).
-4. **Variante**: ogni formato può avere più varianti (es. *Con scritta*, *Senza scritta*, *VM14*). Salvando con un nome nuovo ne crei un'altra.
-5. **Esporta**: PNG trasparente in più misure (@0.5x, @1x, @2x, @3x e una larghezza su misura). *Salva nell'archivio* lo rende disponibile a tutti; *Scarica* salva i PNG in una cartella, divisi `Cliente/Progetto/Formato/Variante`.
+4. **Allineamento**: clic su un elemento per selezionarlo, ⇧ + clic per selezionarne altri. La barra sopra il disegno allinea a sinistra, al centro, a destra, in alto, al centro, in basso, e distribuisce (con tre elementi). Con un solo elemento selezionato si allinea alla safe area. Le frecce spostano di 1 px (⇧: 10 px).
+5. **Righelli e guide**: trascina dal righello in alto o a sinistra per creare una guida; trascinala fuori dal disegno per toglierla. Gli elementi si **agganciano** a guide, bordi della safe area, centro del formato e agli altri elementi (⌥ mentre trascini per non agganciare; si può anche spegnere). Le guide sono di ogni formato e finiscono nel PSD.
+6. **Variante**: un lockup ha un nome (es. *Con scritta*, *Senza scritta*, *VM14*). Salvando con un nome nuovo ne crei un altro.
+7. **Esporta**: spunta i **formati** da esportare (quelli che apri si spuntano da soli) e scegli cosa: PNG trasparente in più misure (@0.5x, @1x, @2x, @3x e una larghezza su misura) e/o **PSD a 72 dpi**. Il PSD ha un livello per elemento (logo, scritta), i bollini in un gruppo con un livello ciascuno, le guide dell'editor e in cima il livello *Safe area (riferimento)*, **spento**. I livelli sono pixel: la scritta è già nel font del progetto e non serve averlo installato. *Salva nell'archivio* salva tutti i formati spuntati in una volta; *Scarica* salva i file in una cartella, divisi `Cliente/Progetto/Formato/Variante`.
+
+Nella scheda del progetto ogni lockup è una scheda con tutti i suoi formati: clic sul nome di un formato per vederne l'anteprima, *Modifica* per riaprirlo nell'editor con tutti i formati, *Scarica tutto* per i file di tutti i formati.
 
 I **bollini** sono una libreria comune a tutti i clienti: si importano da *Archivio e bollini* (in basso a sinistra), per esempio dalla cartella `Documenti/Bollini`.
 
@@ -323,12 +327,14 @@ fidati/
 │   │   ├── History.jsx     Cronologia e ripristino
 │   │   ├── TransferView.jsx Trasferimento ordinato
 │   │   ├── LockupView.jsx  Lockup: clienti, progetti, archivio, impostazioni
-│   │   ├── LockupEditor.jsx Lockup: editor ed esportazione PNG
+│   │   ├── LockupEditor.jsx Lockup: editor, righelli, allineamento, esportazione
 │   │   └── UpdateBanner.jsx
 │   └── lib/
 │       ├── api.js          ponte verso il sistema + dati di esempio
 │       ├── formats.js      Lockup: formati, safe area e regole di posizionamento
-│       ├── compose.js      Lockup: misura e disegno (anteprima = PNG)
+│       ├── compose.js      Lockup: misura e disegno (anteprima = PNG), più formati
+│       ├── arrange.js      Lockup: allineamento e aggancio
+│       ├── psd.js          Lockup: esportazione PSD a livelli
 │       └── format.js       formattazione di byte e percorsi
 └── electron/               ── SISTEMA (Node) ──
     ├── main.cjs            finestra, comandi comuni (dischi, cartelle), aggiornamenti

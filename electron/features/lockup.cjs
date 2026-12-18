@@ -104,19 +104,24 @@ ipcMain.handle('lockup:update-project', async (_e, c, p, patch) => (await arc())
 ipcMain.handle('lockup:pick-asset', async (_e, c, p, kind) => {
   const font = kind === 'font';
   const res = await dialog.showOpenDialog(core.win(), {
-    title: font ? 'Font del progetto' : 'Logo del progetto',
-    properties: ['openFile'],
+    title: font ? 'Font del progetto' : 'Loghi del progetto',
+    message: font ? undefined : 'Puoi scegliere più loghi insieme (positivo, negativo, orizzontale…).',
+    properties: font ? ['openFile'] : ['openFile', 'multiSelections'],
     filters: [font ? { name: 'Font', extensions: ['otf', 'ttf', 'woff', 'woff2'] } : { name: 'Immagini', extensions: ['png', 'svg', 'webp', 'jpg', 'jpeg'] }],
   });
-  if (res.canceled || !res.filePaths[0]) return null;
-  const file = res.filePaths[0];
-  return (await arc()).setAsset(c, p, font ? 'font' : 'logo', { bytes: await fsp.readFile(file), name: path.basename(file) });
+  if (res.canceled || !res.filePaths.length) return null;
+  const a = await arc();
+  if (font) return a.setAsset(c, p, 'font', { bytes: await fsp.readFile(res.filePaths[0]), name: path.basename(res.filePaths[0]) });
+  const files = await Promise.all(res.filePaths.map(async (f) => ({ name: path.basename(f), bytes: await fsp.readFile(f) })));
+  return a.addLogos(c, p, files);
 });
-ipcMain.handle('lockup:asset', async (_e, c, p, kind) => {
+ipcMain.handle('lockup:asset', async (_e, c, p, kind, id) => {
   if (!['logo', 'font'].includes(kind)) throw new Error('Tipo di file non previsto');
-  return (await arc()).getAsset(c, p, kind);
+  return (await arc()).getAsset(c, p, kind, id ? String(id) : undefined);
 });
-
+ipcMain.handle('lockup:rename-logo', async (_e, c, p, id, name) => (await arc()).renameLogo(c, p, id, String(name || '')));
+ipcMain.handle('lockup:remove-logo', async (_e, c, p, id) => (await arc()).removeLogo(c, p, id));
+ipcMain.handle('lockup:load-variant', async (_e, c, p, v) => (await arc()).loadVariant(c, p, v));
 ipcMain.handle('lockup:bollini', async () => {
   const a = await arc();
   const list = await a.bollini();
@@ -143,7 +148,7 @@ ipcMain.handle('lockup:save', async (_e, c, p, f, data) => {
 ipcMain.handle('lockup:delete', async (_e, c, p, f, v) => (await arc()).deleteLockup(c, p, f, v));
 ipcMain.handle('lockup:preview', async (_e, c, p, f, v) => (await arc()).preview(c, p, f, v));
 
-/** scarica i PNG di una o più varianti in una cartella scelta, divisi Cliente/Progetto/Formato/Variante */
+/** scarica i file (PNG e PSD) di una o più varianti in una cartella scelta, divisi Cliente/Progetto/Formato/Variante */
 ipcMain.handle('lockup:download', async (_e, c, p, items) => {
   const a = await arc();
   const res = await dialog.showOpenDialog(core.win(), { title: 'Dove salvo i lockup?', properties: ['openDirectory', 'createDirectory'] });

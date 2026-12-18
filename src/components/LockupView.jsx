@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, errorText } from '../lib/api';
 import { FORMATS, formatById } from '../lib/formats';
+import { autoLayout } from '../lib/compose';
 import LockupEditor from './LockupEditor';
 
 /**
  * Lockup: PNG trasparenti con logo, scritta e bollini, posizionati dentro le safe area
  * dei formati social. Archivio comune a tutte le app Fidati, diviso
  * Cliente › Progetto › Formato › Variante.
+ * Nella scheda del progetto un lockup è una variante con tutti i suoi formati.
  */
 const btn = 'rounded-lg border border-line px-3 py-1.5 text-[12px] hover:bg-raised disabled:opacity-50';
 const primary = 'rounded-lg bg-safe px-4 py-2 text-[13px] font-semibold text-ink hover:brightness-110 disabled:opacity-50';
@@ -26,15 +28,19 @@ function loadImage(bytes, type) {
   });
 }
 
-/** logo e font del progetto, pronti per il canvas */
+/** loghi (varianti) e font del progetto, pronti per il canvas */
 async function loadProjectAssets(c, project) {
-  const out = { logo: null, fontFamily: null, logoUrl: null };
-  if (project.logo?.file) {
-    const bytes = await api.lockup.asset(c, project.id, 'logo');
-    if (bytes) {
-      out.logo = await loadImage(bytes, mimeOf(project.logo.file));
-      out.logoUrl = out.logo.src;
-    }
+  const out = { logos: new Map(), logoList: [], fontFamily: null };
+  const loaded = await Promise.all(
+    (project.logos || []).map(async (l) => {
+      const bytes = await api.lockup.asset(c, project.id, 'logo', l.id);
+      const img = bytes && (await loadImage(bytes, mimeOf(l.file)).catch(() => null));
+      return img && { ...l, img, url: img.src };
+    })
+  );
+  for (const l of loaded.filter(Boolean)) {
+    out.logos.set(l.id, l.img);
+    out.logoList.push({ id: l.id, name: l.name, url: l.url });
   }
   if (project.font?.file) {
     const bytes = await api.lockup.asset(c, project.id, 'font');
@@ -206,12 +212,16 @@ function Settings({ cfg, onCfg, bollini, onBollini, setError, setOk }) {
   );
 }
 
-// ── scheda di un progetto: logo, font, testo predefinito, lockup salvati ─────
-function LockupCard({ c, p, item, onEdit, onDownload, onDelete }) {
+// ── scheda di un progetto: loghi, font, testo predefinito, lockup salvati ────
+/** un lockup (variante) con tutti i suoi formati */
+function LockupCard({ c, p, items, onEdit, onDownload, onDelete }) {
+  const [shown, setShown] = useState(items[0].format);
+  const item = items.find((i) => i.format === shown) || items[0];
   const [src, setSrc] = useState(null);
   useEffect(() => {
     let url;
     let alive = true;
+    setSrc(null);
     api.lockup.preview(c, p, item.format, item.variant).then((b) => {
       if (b && alive) setSrc((url = urlOf(b, 'image/png')));
     });
@@ -220,33 +230,69 @@ function LockupCard({ c, p, item, onEdit, onDownload, onDelete }) {
       if (url) URL.revokeObjectURL(url);
     };
   }, [c, p, item.format, item.variant, item.updatedAt]);
-  const f = formatById(item.format);
+  const last = items.reduce((a, i) => (i.updatedAt > a.updatedAt ? i : a), items[0]);
+  const kinds = [...new Set(items.flatMap((i) => i.exports.map((e) => (e.label === 'PSD' ? 'PSD' : e.label.slice(1)))))];
   return (
-    <div className="w-44 flex-none overflow-hidden rounded-xl border border-line bg-panel">
-      <button className={`grid h-52 w-full place-content-center ${checker}`} onClick={onEdit} aria-label={`Modifica ${item.name}`}>
-        {src ? <img src={src} alt="" className="max-h-52 max-w-full object-contain" /> : <span className="text-[11px] text-muted">…</span>}
+    <div className="w-56 flex-none overflow-hidden rounded-xl border border-line bg-panel">
+      <button className={`grid h-56 w-full place-content-center ${checker}`} onClick={() => onEdit(item.format)} aria-label={`Modifica ${item.name}`}>
+        {src ? <img src={src} alt="" className="max-h-56 max-w-full object-contain" /> : <span className="text-[11px] text-muted">…</span>}
       </button>
       <div className="p-2.5">
         <p className="truncate text-[13px] font-semibold" title={item.name}>
           {item.name}
         </p>
-        <p className="truncate text-[11px] text-muted">{item.exports.map((e) => e.label.slice(1)).join(' · ')}</p>
-        <p className="truncate text-[11px] text-muted" title={item.updatedAt}>
-          {item.updatedAt ? new Date(item.updatedAt).toLocaleDateString('it-IT') : ''} {item.by ? `· ${item.by}` : ''}
+        <div className="mt-1 flex flex-wrap gap-1">
+          {items.map((i) => (
+            <button
+              key={i.format}
+              onClick={() => setShown(i.format)}
+              className={`rounded px-1.5 py-0.5 text-[10px] ${i.format === item.format ? 'bg-text text-ink' : 'bg-raised text-muted hover:text-text'}`}
+            >
+              {formatById(i.format)?.label || i.format}
+            </button>
+          ))}
+        </div>
+        <p className="mt-1 truncate text-[11px] text-muted">{kinds.join(' · ')}</p>
+        <p className="truncate text-[11px] text-muted" title={last.updatedAt}>
+          {last.updatedAt ? new Date(last.updatedAt).toLocaleDateString('it-IT') : ''} {last.by ? `· ${last.by}` : ''}
         </p>
         <div className="mt-2 flex gap-1">
           <button className="flex-1 rounded-md border border-line py-1 text-[11px] hover:bg-raised" onClick={onDownload}>
-            Scarica
+            Scarica tutto
           </button>
-          <button className="rounded-md border border-line px-2 py-1 text-[11px] hover:bg-raised" onClick={onEdit}>
+          <button className="rounded-md border border-line px-2 py-1 text-[11px] hover:bg-raised" onClick={() => onEdit(item.format)}>
             Modifica
           </button>
-          <button className="rounded-md border border-line px-2 py-1 text-[11px] text-protected hover:bg-raised" aria-label={`Elimina ${item.name} (${f?.label || item.format})`} onClick={onDelete}>
+          <button className="rounded-md border border-line px-2 py-1 text-[11px] text-protected hover:bg-raised" aria-label={`Elimina ${item.name} (${formatById(item.format)?.label || item.format})`} title="Elimina il formato mostrato" onClick={() => onDelete(item)}>
             ✕
           </button>
         </div>
       </div>
     </div>
+  );
+}
+
+/** un logo del progetto: nome modificabile, elimina */
+function LogoTile({ logo, onRename, onRemove }) {
+  const [name, setName] = useState(logo.name);
+  useEffect(() => setName(logo.name), [logo.name]);
+  return (
+    <figure className="group relative w-32 flex-none">
+      <div className={`grid h-20 place-content-center rounded-lg ${checker}`}>
+        <img src={logo.url} alt="" className="max-h-16 max-w-[112px] object-contain" />
+      </div>
+      <input
+        value={name}
+        aria-label="Nome del logo"
+        onChange={(e) => setName(e.target.value)}
+        onBlur={() => name.trim() && name !== logo.name && onRename(name)}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        className="mt-1 w-full truncate rounded bg-transparent px-1 text-[11px] text-muted outline-none focus:bg-ink focus:text-text"
+      />
+      <button className="absolute right-1 top-1 hidden rounded-md bg-ink/80 px-1.5 text-[11px] text-protected group-hover:block" aria-label={`Elimina ${logo.name}`} onClick={onRemove}>
+        ✕
+      </button>
+    </figure>
   );
 }
 
@@ -259,7 +305,7 @@ export default function LockupView() {
   const [assets, setAssets] = useState(null);
   const [bolliniRaw, setBolliniRaw] = useState([]);
   const [view, setView] = useState('project'); // project | editor | settings
-  const [editing, setEditing] = useState(null); // { format, initial }
+  const [editing, setEditing] = useState(null); // { initial } (null = lockup nuovo)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [ok, setOk] = useState(null);
@@ -356,7 +402,13 @@ export default function LockupView() {
       setData((d) => ({ ...d, project }));
       setAssets(await loadProjectAssets(sel.c, project));
       refreshClients();
-      setOk(kind === 'font' ? `Font “${project.font.original}” caricato.` : 'Logo caricato.');
+      setOk(kind === 'font' ? `Font “${project.font.original}” caricato.` : `${project.logos.length} ${project.logos.length === 1 ? 'logo' : 'loghi'} nel progetto.`);
+    });
+  const logoAction = (fn) =>
+    guard(async () => {
+      const project = await fn();
+      setData((d) => ({ ...d, project }));
+      setAssets(await loadProjectAssets(sel.c, project));
     });
 
   const saveText = (patch) =>
@@ -365,13 +417,27 @@ export default function LockupView() {
       setData((d) => ({ ...d, project }));
     });
 
-  const openEditor = async (format, item) => {
+  /** apre l'editor: lockup nuovo, oppure una variante salvata con tutti i suoi formati */
+  const openEditor = async (variant, formatId) => {
     setOk(null);
-    if (!item) return setEditing({ format, initial: null }), setView('editor');
+    if (!variant) return setEditing({ initial: null }), setView('editor');
     await guard(async () => {
-      const doc = await api.lockup.load(sel.c, sel.p, format.id, item.variant);
-      const { logo, text, bollini } = doc;
-      setEditing({ format, initial: { doc: { logo, text, bollini }, name: doc.variantName, scales: (doc.exports || []).map((e) => e.label).filter((l) => /x$/.test(l)) } });
+      const saved = await api.lockup.loadVariant(sel.c, sel.p, variant);
+      const docs = {};
+      let name = null;
+      let exports = [];
+      for (const [f, d] of Object.entries(saved)) {
+        const format = formatById(f);
+        if (!format) continue;
+        const { logo, text, bollini, guides } = d;
+        // regole riapplicate solo se manca qualcosa (lockup di versioni precedenti)
+        docs[f] = { logo, text, bollini, guides: guides || { v: [], h: [] } };
+        if (!logo || !text || !bollini) docs[f] = autoLayout(format, docs[f], fullAssets);
+        name = d.variantName || name;
+        exports = exports.concat(d.exports || []);
+      }
+      const scales = [...new Set(exports.map((e) => e.label).filter((l) => /x$/.test(l)))];
+      setEditing({ initial: { docs, name, formatId: docs[formatId] ? formatId : Object.keys(docs)[0], scales, psd: exports.some((e) => e.label === 'PSD') } });
       setView('editor');
     });
   };
@@ -386,18 +452,27 @@ export default function LockupView() {
       if (r) setOk(`${r.count} file salvati in ${r.folder}.`);
     });
 
-  const onSave = async ({ variantName, doc, files, preview, scales }, alsoDownload) => {
-    const format = editing.format;
-    const clash = data.lockups.find((l) => l.format === format.id && l.name.toLowerCase() !== editing.initial?.name?.toLowerCase() && l.name.toLowerCase() === variantName.trim().toLowerCase());
-    if (clash && !confirm(`Esiste già la variante “${clash.name}” per ${format.label}. Sostituirla?`)) return;
+  /** salva tutti i formati spuntati nell'editor: { variantName, docs, outputs: [{ formatId, doc, files, preview }] } */
+  const onSave = async ({ variantName, docs, outputs, scales, psd, formatId }, alsoDownload) => {
+    const name = variantName.trim().toLowerCase();
+    const clash = data.lockups.find((l) => l.name.toLowerCase() === name && l.name.toLowerCase() !== editing.initial?.name?.toLowerCase());
+    if (clash && !confirm(`Esiste già il lockup “${clash.name}”. Sostituire i formati che stai salvando?`)) return;
     setBusy(true);
-    const saved = await guard(() => api.lockup.save(sel.c, sel.p, format.id, { variantName, doc, files, preview }));
+    const saved = [];
+    const ok = await guard(async () => {
+      for (const o of outputs) {
+        const { files, preview } = o;
+        saved.push(await api.lockup.save(sel.c, sel.p, o.formatId, { variantName, doc: o.doc, files, preview }));
+      }
+      return true;
+    });
     setBusy(false);
-    if (!saved) return;
-    await reloadProject();
-    setEditing((e) => ({ ...e, initial: { doc, name: saved.name, scales } }));
-    setOk(`“${saved.name}” salvato nell’archivio (${saved.exports.length} PNG).`);
-    if (alsoDownload) await download([saved]);
+    if (saved.length) await reloadProject();
+    if (!ok) return;
+    setEditing({ initial: { docs, name: saved[0].name, formatId, scales, psd } });
+    const nFiles = saved.reduce((s, x) => s + x.exports.length, 0);
+    setOk(`“${saved[0].name}” salvato nell’archivio: ${saved.length} ${saved.length === 1 ? 'formato' : 'formati'}, ${nFiles} file.`);
+    if (alsoDownload) await download(saved);
   };
 
   const removeLockup = (item) =>
@@ -409,11 +484,15 @@ export default function LockupView() {
 
   const client = clients.find((c) => c.id === sel?.c);
   const project = data?.project;
-  const byFormat = useMemo(() => {
+  /** lockup salvati raggruppati per variante, formati nell'ordine di FORMATS */
+  const byVariant = useMemo(() => {
+    const order = new Map(FORMATS.map((f, i) => [f.id, i]));
     const m = new Map();
-    for (const l of data?.lockups || []) m.set(l.format, [...(m.get(l.format) || []), l]);
-    return m;
+    for (const l of data?.lockups || []) m.set(l.variant, [...(m.get(l.variant) || []), l]);
+    for (const list of m.values()) list.sort((a, b) => (order.get(a.format) ?? 99) - (order.get(b.format) ?? 99));
+    return [...m.values()].sort((a, b) => a[0].name.localeCompare(b[0].name, 'it'));
   }, [data]);
+  const logoList = assets?.logoList || [];
 
   return (
     <div className="flex min-h-0 flex-1">
@@ -496,15 +575,15 @@ export default function LockupView() {
               <button className="hover:text-text" onClick={() => setView('project')}>
                 {client?.name} › {project.name}
               </button>{' '}
-              › <span className="text-text">{editing.format.label}</span>
+              › <span className="text-text">{editing.initial?.name || 'Nuovo lockup'}</span>
             </p>
             <div className="min-h-0 flex-1">
               <LockupEditor
-                key={`${editing.format.id}:${editing.initial?.name || 'nuovo'}`}
-                format={editing.format}
+                key={editing.initial?.name || 'nuovo'}
                 project={project}
                 assets={fullAssets}
                 bollini={bolliniRaw}
+                logos={logoList}
                 initial={editing.initial}
                 busy={busy}
                 onSave={onSave}
@@ -534,15 +613,24 @@ export default function LockupView() {
 
             {/* materiali del progetto */}
             <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
-              <div className="rounded-xl border border-line bg-panel p-4">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Logo</p>
-                <div className={`mt-2 grid h-24 place-content-center rounded-lg ${checker}`}>
-                  {assets?.logoUrl ? <img src={assets.logoUrl} alt="Logo del progetto" className="max-h-20 max-w-[180px] object-contain" /> : <span className="text-[12px] text-muted">Nessun logo</span>}
+              <div className="col-span-full rounded-xl border border-line bg-panel p-4">
+                <div className="flex items-baseline justify-between gap-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Loghi · {logoList.length}</p>
+                  <p className="text-[11px] text-muted">Varianti del logo (positivo, negativo, orizzontale…): nell’editor scegli quale usare. PNG con trasparenza o SVG.</p>
                 </div>
-                <button className={`${btn} mt-3`} onClick={() => pickAsset('logo')}>
-                  {project.logo ? 'Sostituisci…' : 'Carica logo…'}
-                </button>
-                <p className="mt-1 text-[11px] text-muted">PNG con trasparenza o SVG.</p>
+                <div className="mt-2 flex flex-wrap items-start gap-3">
+                  {logoList.map((l) => (
+                    <LogoTile
+                      key={l.id}
+                      logo={l}
+                      onRename={(name) => logoAction(() => api.lockup.renameLogo(sel.c, sel.p, l.id, name))}
+                      onRemove={() => confirm(`Togliere il logo “${l.name}” dal progetto? I lockup che lo usano passeranno al primo logo rimasto.`) && logoAction(() => api.lockup.removeLogo(sel.c, sel.p, l.id))}
+                    />
+                  ))}
+                  <button className="grid h-20 w-32 flex-none place-content-center rounded-lg border border-dashed border-line text-[12px] text-muted hover:border-muted hover:text-text" onClick={() => pickAsset('logo')}>
+                    + Aggiungi loghi…
+                  </button>
+                </div>
               </div>
               <div className="rounded-xl border border-line bg-panel p-4">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Font</p>
@@ -571,20 +659,12 @@ export default function LockupView() {
               </div>
             </div>
 
-            {/* nuovo lockup */}
-            <h3 className="mt-8 text-[13px] font-semibold uppercase tracking-wider">Nuovo lockup</h3>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {FORMATS.map((f) => (
-                <button key={f.id} onClick={() => openEditor(f)} disabled={!assets} className="flex items-center gap-2.5 rounded-xl border border-line bg-panel px-3 py-2 text-left hover:border-muted disabled:opacity-50">
-                  <span className="block flex-none rounded-[3px] border border-muted" style={{ width: (f.w / Math.max(f.w, f.h)) * 26, height: (f.h / Math.max(f.w, f.h)) * 26 }} />
-                  <span>
-                    <span className="block text-[12px] font-medium">{f.label}</span>
-                    <span className="block text-[11px] text-muted tabular-nums">
-                      {f.w}×{f.h}
-                    </span>
-                  </span>
-                </button>
-              ))}
+            {/* nuovo lockup: il formato si sceglie nell'editor */}
+            <div className="mt-6">
+              <button className={primary} onClick={() => openEditor(null)} disabled={!assets}>
+                + Nuovo lockup
+              </button>
+              <span className="ml-3 text-[12px] text-muted">I formati li scegli e cambi nell’editor, e li esporti insieme.</span>
             </div>
 
             {/* lockup salvati */}
@@ -597,18 +677,19 @@ export default function LockupView() {
               )}
             </div>
             {data.lockups.length === 0 && <p className="mt-3 text-[13px] text-muted">Ancora nessun lockup per questo progetto.</p>}
-            {FORMATS.filter((f) => byFormat.has(f.id)).map((f) => (
-              <section key={f.id} className="mt-5">
-                <p className="mb-2 text-[12px] text-muted">
-                  <span className="font-semibold text-text">{f.label}</span> · {byFormat.get(f.id).length} variant{byFormat.get(f.id).length === 1 ? 'e' : 'i'}
-                </p>
-                <div className="flex flex-wrap gap-3">
-                  {byFormat.get(f.id).map((item) => (
-                    <LockupCard key={item.variant} c={sel.c} p={sel.p} item={item} onEdit={() => openEditor(f, item)} onDownload={() => download([item])} onDelete={() => removeLockup(item)} />
-                  ))}
-                </div>
-              </section>
-            ))}
+            <div className="mt-4 flex flex-wrap gap-3">
+              {byVariant.map((items) => (
+                <LockupCard
+                  key={items[0].variant}
+                  c={sel.c}
+                  p={sel.p}
+                  items={items}
+                  onEdit={(f) => openEditor(items[0].variant, f)}
+                  onDownload={() => download(items)}
+                  onDelete={removeLockup}
+                />
+              ))}
+            </div>
           </div>
         )}
       </main>

@@ -66,18 +66,44 @@ async function exercise(store, label) {
   assert.strictEqual(p.id, 'spot-estate-2026');
   await assert.rejects(a.createProject('non-esiste', 'X'), /Cliente non trovato/);
 
-  // logo e font
-  let proj = await a.setAsset(c.id, p.id, 'logo', { bytes: PNG, name: 'Logo Rossi.png' });
-  assert.strictEqual(proj.logo.file, 'logo.png');
+  // più loghi (varianti) e font
+  let proj = await a.addLogos(c.id, p.id, [
+    { bytes: PNG, name: 'Logo Rossi.png' },
+    { bytes: PNG, name: 'Logo_Rossi_negativo.png' },
+  ]);
+  assert.deepStrictEqual(proj.logos.map((l) => [l.id, l.name, l.file]), [
+    ['logo-rossi', 'Logo Rossi', 'logo-logo-rossi.png'],
+    ['logo-rossi-negativo', 'Logo Rossi negativo', 'logo-logo-rossi-negativo.png'],
+  ]);
+  assert.deepStrictEqual(await a.getAsset(c.id, p.id, 'logo', 'logo-rossi-negativo'), PNG);
+  assert.deepStrictEqual(await a.getAsset(c.id, p.id, 'logo'), PNG, 'senza id: il primo logo');
+  await assert.rejects(a.addLogos(c.id, p.id, [{ bytes: PNG, name: 'x.exe' }]), /non supportato/);
+  proj = await a.renameLogo(c.id, p.id, 'logo-rossi-negativo', 'Negativo');
+  assert.strictEqual(proj.logos[1].name, 'Negativo');
   proj = await a.setAsset(c.id, p.id, 'font', { bytes: fontBytes, name: 'Brand-Bold.otf' });
   assert.strictEqual(proj.font.file, 'font.otf');
   assert.ok(proj.font.family);
   assert.deepStrictEqual(await a.getAsset(c.id, p.id, 'font'), fontBytes);
   await assert.rejects(a.setAsset(c.id, p.id, 'font', { bytes: fontBytes, name: 'x.exe' }), /non supportato/);
-  // un logo SVG sostituisce il PNG (il vecchio file sparisce)
-  proj = await a.setAsset(c.id, p.id, 'logo', { bytes: Buffer.from('<svg/>'), name: 'logo.svg' });
-  assert.strictEqual(proj.logo.file, 'logo.svg');
-  assert.strictEqual(await store.read(`clienti/${c.id}/${p.id}/assets/logo.png`), null);
+  // stesso nome in SVG: sostituisce il PNG (il vecchio file sparisce), non si duplica
+  proj = await a.addLogos(c.id, p.id, [{ bytes: Buffer.from('<svg/>'), name: 'Logo Rossi.svg' }]);
+  assert.strictEqual(proj.logos.length, 2);
+  assert.strictEqual(proj.logos[0].file, 'logo-logo-rossi.svg');
+  assert.strictEqual(await store.read(`clienti/${c.id}/${p.id}/assets/logo-logo-rossi.png`), null);
+  proj = await a.removeLogo(c.id, p.id, 'logo-rossi-negativo');
+  assert.deepStrictEqual(proj.logos.map((l) => l.id), ['logo-rossi']);
+  assert.strictEqual(await store.read(`clienti/${c.id}/${p.id}/assets/logo-logo-rossi-negativo.png`), null);
+
+  // progetto creato con la versione precedente (un solo "logo"): diventa una lista
+  const old = await a.createProject(c.id, 'Vecchio');
+  await store.write(`clienti/${c.id}/${old.id}/assets/logo.png`, PNG);
+  await store.write(`clienti/${c.id}/${old.id}/progetto.json`, Buffer.from(JSON.stringify({ name: 'Vecchio', logo: { file: 'logo.png', original: 'a.png' } })));
+  const migrated = await a.getProject(c.id, old.id);
+  assert.deepStrictEqual(migrated.logos.map((l) => [l.id, l.file]), [['logo', 'logo.png']]);
+  assert.strictEqual(migrated.logo, undefined);
+  assert.deepStrictEqual(await a.getAsset(c.id, old.id, 'logo', 'logo'), PNG);
+  const withMore = await a.addLogos(c.id, old.id, [{ bytes: PNG, name: 'Bianco.png' }]);
+  assert.deepStrictEqual(withMore.logos.map((l) => l.id), ['logo', 'bianco']);
 
   proj = await a.updateProject(c.id, p.id, { text: 'DAL 12 MARZO', color: '#ff0000', font: 'hack' });
   assert.strictEqual(proj.text, 'DAL 12 MARZO');
@@ -98,10 +124,20 @@ async function exercise(store, label) {
 
   // lockup: salva, rileggi, elenca, risalva con meno misure, elimina
   const doc = { logo: { show: true, x: 125, y: 255, w: 250 }, text: { show: true, content: 'DAL 12 MARZO' }, bollini: { show: true, ids: [vid] } };
+  const PSD = Buffer.concat([Buffer.from('8BPS'), Buffer.alloc(40)]);
   const files = [
     { suffix: '@1x', width: 1080, height: 1920, bytes: PNG },
     { suffix: '@2x', width: 2160, height: 3840, bytes: PNG },
   ];
+  // PSD accanto ai PNG
+  const withPsd = await a.saveLockup(c.id, p.id, '3x4', { variantName: 'Con scritta', doc, files: [files[0], { suffix: '', ext: 'psd', width: 1080, height: 1440, bytes: PSD }] });
+  assert.deepStrictEqual(withPsd.exports.map((e) => [e.file, e.label]), [
+    ['caffe-rossi-figli_spot-estate-2026_3x4_con-scritta@1x.png', '@1x'],
+    ['caffe-rossi-figli_spot-estate-2026_3x4_con-scritta.psd', 'PSD'],
+  ]);
+  await assert.rejects(a.saveLockup(c.id, p.id, '3x4', { variantName: 'X', doc, files: [{ suffix: '', ext: 'psd', bytes: PNG }] }), /non è un PSD/);
+  await assert.rejects(a.saveLockup(c.id, p.id, '3x4', { variantName: 'X', doc, files: [{ suffix: '', bytes: PNG }] }), /Misura non valida/);
+  await a.deleteLockup(c.id, p.id, '3x4', 'con-scritta');
   const saved = await a.saveLockup(c.id, p.id, '9x16', { variantName: 'Con scritta', doc, files, preview: PNG });
   assert.strictEqual(saved.variant, 'con-scritta');
   assert.deepStrictEqual(saved.exports.map((e) => e.file), ['caffe-rossi-figli_spot-estate-2026_9x16_con-scritta@1x.png', 'caffe-rossi-figli_spot-estate-2026_9x16_con-scritta@2x.png']);
@@ -109,6 +145,9 @@ async function exercise(store, label) {
   await a.saveLockup(c.id, p.id, '4x5', { variantName: 'Con scritta', doc, files: files.slice(0, 1) });
   let list = await a.lockups(c.id, p.id);
   assert.deepStrictEqual(list.map((l) => `${l.format}/${l.variant}`), ['4x5/con-scritta', '9x16/con-scritta', '9x16/senza-scritta']);
+  // tutti i formati di una variante, per riaprirla nell'editor
+  assert.deepStrictEqual(Object.keys(await a.loadVariant(c.id, p.id, 'con-scritta')).sort(), ['4x5', '9x16']);
+  await assert.rejects(a.loadVariant(c.id, p.id, 'non-esiste'), /non trovato/);
   const back = await a.loadLockup(c.id, p.id, '9x16', 'con-scritta');
   assert.strictEqual(back.logo.w, 250);
   assert.strictEqual(back.by, 'test');
@@ -132,7 +171,7 @@ async function exercise(store, label) {
 
   const all = await a.clients();
   assert.deepStrictEqual(all.map((x) => x.name), ['Caffè Rossi & Figli', 'Caffè Rossi & Figli']);
-  assert.strictEqual(all[0].projects[0].name, 'Spot Estate 2026');
+  assert.deepStrictEqual(all[0].projects.map((x) => x.name), ['Spot Estate 2026', 'Vecchio']);
 
   await a.removeBollino(vid);
   assert.strictEqual((await a.bollini()).length, 1);
@@ -193,6 +232,37 @@ async function exercise(store, label) {
     assert.ok(F.placeAt('tl', 50, 50, f.safe), `${f.id}: c'è posto`);
   }
   console.log('  ✓ regole di posizionamento');
+
+  // 4. allineamento e aggancio (src/lib/arrange.js)
+  const A = await import(path.join(__dirname, '..', 'src', 'lib', 'arrange.js'));
+  const fA = F.formatById('9x16');
+  const boxes = { logo: { x: 125, y: 255, w: 200, h: 80 }, text: { x: 600, y: 300, w: 300, h: 100 }, bollini: { x: 140, y: 1500, w: 120, h: 60 } };
+  // tra loro: a destra sul bordo più a destra della selezione
+  assert.deepStrictEqual(A.align(boxes, ['logo', 'bollini'], 'right', fA), { logo: { x: 125, y: 255 }, bollini: { x: 205, y: 1500 } });
+  // in alto: tutti alla y più alta
+  assert.deepStrictEqual(A.align(boxes, ['logo', 'text'], 'top', fA), { logo: { x: 125, y: 255 }, text: { x: 600, y: 255 } });
+  // centro orizzontale tra logo e scritta
+  const hc = A.align(boxes, ['logo', 'text'], 'hcenter', fA);
+  assert.strictEqual(hc.logo.x + 100, hc.text.x + 150);
+  // un solo elemento: si allinea alla safe area (a destra = 955 - w)
+  assert.deepStrictEqual(A.align(boxes, ['text'], 'right', fA), { text: { x: 655, y: 300 } });
+  // in basso a destra su un solo elemento: il bordo destro sotto 785 è 830, constrain lo tiene dentro
+  const br = A.align({ t: { x: 600, y: 1500, w: 300, h: 100 } }, ['t'], 'right', fA);
+  assert.ok(F.inside({ ...br.t, w: 300, h: 100 }, fA.safe), 'resta nella safe area');
+  // distribuzione: servono tre elementi, spazi uguali
+  assert.strictEqual(A.align(boxes, ['logo', 'text'], 'hdist', fA), null);
+  const three = { a: { x: 200, y: 400, w: 50, h: 50 }, b: { x: 300, y: 400, w: 50, h: 50 }, c: { x: 700, y: 400, w: 50, h: 50 } };
+  const dist = A.align(three, ['a', 'b', 'c'], 'hdist', fA);
+  assert.strictEqual(dist.b.x - (dist.a.x + 50), dist.c.x - (dist.b.x + 50));
+  // aggancio: bordo sinistro a 3 px da una guida → sulla guida; oltre la soglia niente
+  const t = A.snapTargets(fA, { v: [400], h: [] }, []);
+  const s1 = A.snap({ x: 403, y: 700, w: 100, h: 50 }, t, 6);
+  assert.strictEqual(s1.x, 400);
+  assert.deepStrictEqual(s1.lines.v, [400]);
+  assert.strictEqual(A.snap({ x: 420, y: 700, w: 100, h: 50 }, t, 6).x, 420);
+  // centro del box sul centro del formato
+  assert.strictEqual(A.snap({ x: 488, y: 700, w: 100, h: 50 }, t, 6).x, 490);
+  console.log('  ✓ allineamento e aggancio');
 
   fs.rmSync(root, { recursive: true, force: true });
   console.log('✓ Lockup: tutti i controlli superati');

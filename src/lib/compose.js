@@ -4,16 +4,22 @@
  * quello che vedi è esattamente quello che esce.
  *
  * doc = {
- *   logo:    { show, corner, x, y, w }                          (h dal rapporto dell'immagine)
+ *   logo:    { show, corner, id, x, y, w }     id = variante di logo del progetto; h dal rapporto dell'immagine
  *   text:    { show, corner, content, size, color, align, lineHeight, tracking, x, y }
  *   bollini: { show, corner, ids: [], size, gap, x, y }
  * }
+ *   guides:  { v: [x…], h: [y…] }                              guide (solo nell'editor e nel PSD)
+ * }
  * Coordinate in pixel del formato (x, y = angolo in alto a sinistra del box).
+ * Un lockup ha un doc per ogni formato; il contenuto (testo, logo scelto, bollini…) è lo stesso.
  */
 import { placeAt, safeBounds, inside, constrain } from './formats';
 
 export const FALLBACK_FONT = '-apple-system, "Helvetica Neue", Arial, sans-serif';
 const fontCss = (size, family) => `${size}px ${family ? `"${family}", ` : ''}${FALLBACK_FONT}`;
+
+/** l'immagine del logo scelto (o la prima variante, se quella scelta non c'è più) */
+export const logoImage = (doc, assets) => assets.logos?.get(doc.logo?.id) || assets.logos?.values().next().value || null;
 
 let measureCtx = null;
 const mctx = () => (measureCtx ??= document.createElement('canvas').getContext('2d'));
@@ -22,9 +28,10 @@ const mctx = () => (measureCtx ??= document.createElement('canvas').getContext('
 export function measure(doc, assets, ctx = mctx()) {
   const out = {};
   const { logo, text, bollini } = doc;
-  if (logo?.show && assets.logo) {
-    const ar = assets.logo.naturalHeight / assets.logo.naturalWidth || 1;
-    out.logo = { x: logo.x, y: logo.y, w: logo.w, h: logo.w * ar };
+  const img = logo?.show && logoImage(doc, assets);
+  if (img) {
+    const ar = img.naturalHeight / img.naturalWidth || 1;
+    out.logo = { x: logo.x, y: logo.y, w: logo.w, h: logo.w * ar, img };
   }
   const lines = (text?.content || '').split('\n');
   if (text?.show && lines.some((l) => l.trim())) {
@@ -48,20 +55,21 @@ export function measure(doc, assets, ctx = mctx()) {
   const imgs = (bollini?.ids || []).map((id) => assets.bollini?.get(id)).filter(Boolean);
   if (bollini?.show && imgs.length) {
     const ws = imgs.map((im) => (bollini.size * im.naturalWidth) / im.naturalHeight || bollini.size);
-    out.bollini = { x: bollini.x, y: bollini.y, w: ws.reduce((s, w) => s + w, 0) + bollini.gap * (imgs.length - 1), h: bollini.size, imgs, ws };
+    const xs = ws.map((_, i) => bollini.x + ws.slice(0, i).reduce((s, w) => s + w + bollini.gap, 0));
+    out.bollini = { x: bollini.x, y: bollini.y, w: ws.reduce((s, w) => s + w, 0) + bollini.gap * (imgs.length - 1), h: bollini.size, imgs, ws, xs, ids: (bollini.ids || []).filter((id) => assets.bollini?.get(id)) };
   }
   return out;
 }
 
-/** disegna il lockup; il canvas deve essere format.w*scale × format.h*scale e trasparente */
-export function draw(ctx, doc, assets, scale = 1) {
-  const m = measure(doc, assets, ctx);
-  ctx.save();
-  ctx.scale(scale, scale);
+/**
+ * disegna un solo elemento (coordinate del formato): serve anche per i livelli del PSD.
+ * part: per i bollini, l'indice di un singolo bollino (altrimenti tutti).
+ */
+export function drawElement(ctx, key, m, doc, assets, part = null) {
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  if (m.logo) ctx.drawImage(assets.logo, m.logo.x, m.logo.y, m.logo.w, m.logo.h);
-  if (m.text) {
+  if (key === 'logo' && m.logo) ctx.drawImage(m.logo.img, m.logo.x, m.logo.y, m.logo.w, m.logo.h);
+  if (key === 'text' && m.text) {
     const t = doc.text;
     ctx.font = fontCss(t.size, assets.fontFamily);
     if ('letterSpacing' in ctx) ctx.letterSpacing = `${(t.tracking || 0) * t.size / 1000}px`;
@@ -70,13 +78,29 @@ export function draw(ctx, doc, assets, scale = 1) {
     ctx.textAlign = 'left';
     m.text.lines.forEach((line, i) => ctx.fillText(line, m.text.x + m.text.offsets[i], m.text.y + m.text.ascent + i * m.text.step));
   }
-  if (m.bollini) {
-    let x = m.bollini.x;
-    m.bollini.imgs.forEach((im, i) => {
-      ctx.drawImage(im, x, m.bollini.y, m.bollini.ws[i], m.bollini.h);
-      x += m.bollini.ws[i] + doc.bollini.gap;
-    });
-  }
+  if (key === 'bollini' && m.bollini)
+    m.bollini.imgs.forEach((im, i) => (part == null || part === i) && ctx.drawImage(im, m.bollini.xs[i], m.bollini.y, m.bollini.ws[i], m.bollini.h));
+}
+
+/** zone vietate in rosso e zone "attenzione" in giallo (riferimento, mai esportato nei PNG) */
+export function drawSafeArea(ctx, format) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, format.w, format.h);
+  for (const [x0, y0, x1, y1] of format.safe) ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  ctx.fillStyle = 'rgba(240, 80, 80, 0.28)';
+  ctx.fill('evenodd');
+  ctx.fillStyle = 'rgba(245, 220, 90, 0.18)';
+  for (const [x0, y0, x1, y1] of format.caution || []) ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  ctx.restore();
+}
+
+/** disegna il lockup; il canvas deve essere format.w*scale × format.h*scale e trasparente */
+export function draw(ctx, doc, assets, scale = 1) {
+  const m = measure(doc, assets, ctx);
+  ctx.save();
+  ctx.scale(scale, scale);
+  for (const k of ['logo', 'text', 'bollini']) drawElement(ctx, k, m, doc, assets);
   ctx.restore();
   return m;
 }
@@ -101,7 +125,7 @@ export function defaultDoc(format, project = {}) {
   const sb = safeBounds(format.safe);
   const sw = sb.x1 - sb.x;
   return {
-    logo: { show: true, corner: 'tl', x: sb.x, y: sb.y, w: Math.round(sw * 0.3) },
+    logo: { show: true, corner: 'tl', id: project.logos?.[0]?.id ?? null, x: sb.x, y: sb.y, w: Math.round(sw * 0.3) },
     text: {
       show: !!project.text,
       corner: 'tr',
@@ -115,6 +139,7 @@ export function defaultDoc(format, project = {}) {
       y: sb.y,
     },
     bollini: { show: false, corner: 'bl', ids: [], size: Math.round(Math.min(format.w, format.h) * 0.1), gap: Math.round(Math.min(format.w, format.h) * 0.015), x: sb.x, y: sb.y1 },
+    guides: { v: [], h: [] },
   };
 }
 
@@ -202,4 +227,54 @@ export function warnings(format, doc, assets) {
     if (m[k] && (format.caution || []).some((r) => boxesOverlap(m[k], { x: r[0], y: r[1], w: r[2] - r[0], h: r[3] - r[1] })))
       out.push(`${names[k]} in una zona che la piattaforma può coprire`);
   return out;
+}
+
+// ── più formati per un lockup ────────────────────────────────────────────────
+
+/** campi di contenuto: uguali in tutti i formati di un lockup (posizioni e dimensioni no) */
+export const CONTENT = {
+  logo: ['show', 'id'],
+  text: ['show', 'content', 'color', 'align', 'lineHeight', 'tracking'],
+  bollini: ['show', 'ids'],
+};
+
+/**
+ * il lockup in un altro formato: dimensioni in proporzione al lato corto,
+ * poi ogni elemento torna al suo angolo secondo le regole (e si rimpicciolisce se non ci sta)
+ */
+export function deriveDoc(from, fromDoc, to, assets) {
+  const k = Math.min(to.w, to.h) / Math.min(from.w, from.h);
+  const d = structuredClone(fromDoc);
+  d.logo.w = Math.max(20, Math.round(d.logo.w * k));
+  d.text.size = Math.max(8, Math.round(d.text.size * k));
+  d.bollini.size = Math.max(16, Math.round(d.bollini.size * k));
+  d.bollini.gap = Math.round(d.bollini.gap * k);
+  d.guides = { v: [], h: [] };
+  return autoLayout(to, d, assets);
+}
+
+/**
+ * porta in doc il contenuto di src (es. testo cambiato in un altro formato) e rimette
+ * a posto gli elementi toccati: ancorati al loro angolo, dentro la safe area
+ */
+export function withContent(format, doc, src, assets) {
+  let next = structuredClone(doc);
+  for (const [k, fields] of Object.entries(CONTENT)) {
+    const before = next;
+    const el = { ...next[k] };
+    let changed = false;
+    for (const f of fields)
+      if (JSON.stringify(el[f]) !== JSON.stringify(src[k][f])) {
+        el[f] = structuredClone(src[k][f]);
+        changed = true;
+      }
+    if (!changed) continue;
+    next = { ...next, [k]: el };
+    if (el.show && !before[k].show) next = autoLayout(format, next, assets, k);
+    else {
+      const r = settle(format, before, next, assets, k);
+      next = r.ok ? r.doc : autoLayout(format, next, assets, k);
+    }
+  }
+  return next;
 }

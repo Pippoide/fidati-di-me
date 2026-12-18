@@ -257,9 +257,10 @@ const circle = (fill, label) =>
   svgBytes(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><circle cx="100" cy="100" r="96" fill="${fill}"/><text x="100" y="125" font-family="Arial" font-weight="700" font-size="64" fill="#fff" text-anchor="middle">${label}</text></svg>`);
 const lk = {
   cfg: { kind: 'folder', folder: '/Users/tu/Library/Application Support/Fidati Lockup/Archivio' },
-  clients: [{ id: 'rossi', name: 'Rossi Distribuzione', projects: [{ id: 'spot-estate', name: 'Spot Estate', text: 'DAL 12 MARZO\nSOLO AL CINEMA', color: '#ffffff', logo: { file: 'logo.svg' } }] }],
+  clients: [{ id: 'rossi', name: 'Rossi Distribuzione', projects: [{ id: 'spot-estate', name: 'Spot Estate', text: 'DAL 12 MARZO\nSOLO AL CINEMA', color: '#ffffff', logos: [{ id: 'positivo', name: 'Positivo', file: 'logo-positivo.svg' }, { id: 'negativo', name: 'Negativo', file: 'logo-negativo.svg' }] }] }],
   assets: {
-    'rossi/spot-estate/logo': svgBytes('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="220"><rect width="600" height="220" rx="24" fill="#b6f36a"/><text x="300" y="145" font-family="Arial" font-weight="900" font-size="110" fill="#0c0c0e" text-anchor="middle">ROSSI</text></svg>'),
+    'rossi/spot-estate/logo/negativo': svgBytes('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="220"><rect width="600" height="220" rx="24" fill="none" stroke="#fff" stroke-width="10"/><text x="300" y="145" font-family="Arial" font-weight="900" font-size="110" fill="#fff" text-anchor="middle">ROSSI</text></svg>'),
+    'rossi/spot-estate/logo/positivo': svgBytes('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="220"><rect width="600" height="220" rx="24" fill="#b6f36a"/><text x="300" y="145" font-family="Arial" font-weight="900" font-size="110" fill="#0c0c0e" text-anchor="middle">ROSSI</text></svg>'),
   },
   bollini: [
     { id: 'mic-6', name: 'IC-6+', file: 'mic-6.svg', bytes: circle('#22a44a', '6+') },
@@ -296,7 +297,7 @@ const mockLockup = {
     return c;
   },
   async createProject(c, name) {
-    const p = { id: lkSlug(name), name, text: '', color: '#ffffff' };
+    const p = { id: lkSlug(name), name, text: '', color: '#ffffff', logos: [] };
     lk.clients.find((x) => x.id === c).projects.push(p);
     return p;
   },
@@ -310,8 +311,24 @@ const mockLockup = {
   async pickAsset() {
     return null;
   },
-  async asset(c, p, kind) {
-    return lk.assets[`${c}/${p}/${kind}`] || null;
+  async asset(c, p, kind, id) {
+    return lk.assets[`${c}/${p}/${kind}${id ? `/${id}` : ''}`] || null;
+  },
+  async renameLogo(c, p, id, name) {
+    const pr = lkProject(c, p);
+    const l = pr.logos.find((x) => x.id === id);
+    if (l && name.trim()) l.name = name.trim();
+    return structuredClone(pr);
+  },
+  async removeLogo(c, p, id) {
+    const pr = lkProject(c, p);
+    pr.logos = pr.logos.filter((x) => x.id !== id);
+    return structuredClone(pr);
+  },
+  async loadVariant(c, p, v) {
+    const out = {};
+    for (const d of lkList(c, p).values()) if (d.variant === v) out[d.format] = structuredClone(d);
+    return out;
   },
   async bollini() {
     return lk.bollini;
@@ -329,7 +346,7 @@ const mockLockup = {
   async save(c, p, f, { variantName, doc, files, preview }) {
     await wait(300);
     const v = lkSlug(variantName);
-    const exports = files.map((x) => ({ file: `${c}_${p}_${f}_${v}${x.suffix}.png`, width: x.width, height: x.height, label: x.suffix }));
+    const exports = files.map((x) => ({ file: `${c}_${p}_${f}_${v}${x.suffix}.${x.ext || 'png'}`, width: x.width, height: x.height, label: x.ext === 'psd' ? 'PSD' : x.suffix }));
     const saved = { ...doc, format: f, variant: v, variantName, exports, updatedAt: new Date().toISOString(), preview };
     lkList(c, p).set(`${f}/${v}`, saved);
     return { format: f, variant: v, name: variantName, updatedAt: saved.updatedAt, by: 'tu', exports };

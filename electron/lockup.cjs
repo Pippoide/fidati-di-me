@@ -303,10 +303,62 @@ function archive(store, { author = os.userInfo().username } = {}) {
     return { id, ...project };
   }
 
+  /**
+   * i loghi del progetto (varianti: positivo, negativo, orizzontale…).
+   * I progetti creati con un solo logo ("logo": {...}) diventano una lista di un elemento.
+   */
+  const logosOf = (meta) =>
+    Array.isArray(meta.logos) ? meta.logos.filter((l) => ID_RE.test(l.id)) : meta.logo?.file ? [{ id: 'logo', name: 'Logo', ...meta.logo }] : [];
+
   async function getProject(c, p) {
     const meta = await readJson(store, `${pKey(c, p)}/progetto.json`);
     if (!meta) throw new Error('Progetto non trovato');
-    return { id: p, ...meta };
+    const logos = logosOf(meta);
+    const out = { id: p, ...meta, logos };
+    delete out.logo;
+    return out;
+  }
+  const writeProject = async (c, p, meta) => {
+    const next = { ...meta };
+    delete next.id;
+    delete next.logo;
+    await writeJson(store, `${pKey(c, p)}/progetto.json`, next);
+    return { id: p, ...next };
+  };
+
+  /** aggiunge uno o più loghi; uno con lo stesso nome viene sostituito */
+  async function addLogos(c, p, files) {
+    const meta = await getProject(c, p);
+    const logos = [...meta.logos];
+    for (const { name, bytes } of files) {
+      const ext = path.extname(name || '').toLowerCase();
+      if (!IMAGE_EXT.includes(ext)) throw new Error(`Formato non supportato: usa ${IMAGE_EXT.join(', ')}`);
+      if (bytes.length > 25e6) throw new Error('File troppo grande (massimo 25 MB)');
+      const label = cleanName(path.basename(name, path.extname(name)).replace(/[_]+/g, ' '), 60) || 'Logo';
+      const same = logos.find((l) => l.name.toLowerCase() === label.toLowerCase());
+      const id = same?.id || freeId(label, logos.map((l) => l.id));
+      const file = `logo-${id}${ext === '.jpeg' ? '.jpg' : ext}`;
+      await store.write(`${pKey(c, p)}/assets/${file}`, bytes);
+      if (same && same.file !== file) await store.remove([`${pKey(c, p)}/assets/${assertKey(same.file)}`]).catch(() => {});
+      const info = { id, name: label, file, original: path.basename(name).slice(0, 120), updatedAt: new Date().toISOString() };
+      if (same) Object.assign(same, info);
+      else logos.push(info);
+    }
+    return writeProject(c, p, { ...meta, logos });
+  }
+  async function renameLogo(c, p, id, name) {
+    const meta = await getProject(c, p);
+    const l = meta.logos.find((x) => x.id === assertId(id, 'Logo'));
+    if (!l) throw new Error('Logo non trovato');
+    if (cleanName(name, 60)) l.name = cleanName(name, 60);
+    return writeProject(c, p, meta);
+  }
+  async function removeLogo(c, p, id) {
+    const meta = await getProject(c, p);
+    const l = meta.logos.find((x) => x.id === assertId(id, 'Logo'));
+    if (!l) return meta;
+    await store.remove([`${pKey(c, p)}/assets/${assertKey(l.file)}`]).catch(() => {});
+    return writeProject(c, p, { ...meta, logos: meta.logos.filter((x) => x !== l) });
   }
 
   /** campi modificabili dall'interfaccia; logo e font passano da setAsset */
@@ -316,15 +368,13 @@ function archive(store, { author = os.userInfo().username } = {}) {
     if (typeof patch.name === 'string' && cleanName(patch.name)) next.name = cleanName(patch.name);
     if (typeof patch.text === 'string') next.text = patch.text.slice(0, 500);
     if (typeof patch.color === 'string' && /^#[0-9a-f]{6}$/i.test(patch.color)) next.color = patch.color;
-    delete next.id;
     next.updatedAt = new Date().toISOString();
-    await writeJson(store, `${pKey(c, p)}/progetto.json`, next);
-    return { id: p, ...next };
+    return writeProject(c, p, next);
   }
 
   async function setAsset(c, p, kind, { bytes, name }) {
     const ext = path.extname(name || '').toLowerCase();
-    const allowed = kind === 'font' ? FONT_EXT : kind === 'logo' ? IMAGE_EXT : null;
+    const allowed = kind === 'font' ? FONT_EXT : null; // i loghi passano da addLogos
     if (!allowed) throw new Error('Tipo di file non previsto');
     if (!allowed.includes(ext)) throw new Error(`Formato non supportato: usa ${allowed.join(', ')}`);
     if (bytes.length > 25e6) throw new Error('File troppo grande (massimo 25 MB)');
@@ -336,15 +386,13 @@ function archive(store, { author = os.userInfo().username } = {}) {
     if (old && old !== file) await store.remove([`${pKey(c, p)}/assets/${old}`]).catch(() => {});
     const info = { file, original: path.basename(name).slice(0, 120), updatedAt: new Date().toISOString() };
     if (kind === 'font') info.family = `Fidati ${c}-${p}`; // nome interno, unico per progetto
-    const next = { ...meta, [kind]: info };
-    delete next.id;
-    await writeJson(store, `${pKey(c, p)}/progetto.json`, next);
-    return { id: p, ...next };
+    return writeProject(c, p, { ...meta, [kind]: info });
   }
 
-  async function getAsset(c, p, kind) {
+  /** font, oppure un logo (id; senza id il primo) */
+  async function getAsset(c, p, kind, id) {
     const meta = await getProject(c, p);
-    const file = meta[kind]?.file;
+    const file = kind === 'logo' ? (id ? meta.logos.find((l) => l.id === id) : meta.logos[0])?.file : kind === 'font' ? meta.font?.file : null;
     if (!file) return null;
     return store.read(`${pKey(c, p)}/assets/${assertKey(file)}`);
   }
@@ -421,18 +469,19 @@ function archive(store, { author = os.userInfo().username } = {}) {
     variantName = cleanName(variantName, 60);
     if (!variantName) throw new Error('Dai un nome alla variante (es. “Con scritta”)');
     assertId(f, 'Formato');
-    if (!Array.isArray(files) || !files.length) throw new Error('Scegli almeno una misura da esportare');
+    if (!Array.isArray(files) || !files.length) throw new Error('Scegli almeno una misura o il PSD');
     await getProject(c, p);
     const v = slugify(variantName);
     const dir = vKey(c, p, f, v);
     const exports = [];
     for (const file of files) {
       const suffix = String(file.suffix || '');
-      if (!/^@[0-9a-z.]{1,12}$/i.test(suffix)) throw new Error('Misura non valida');
-      if (!isPng(file.bytes)) throw new Error('Il file esportato non è un PNG');
-      const name = `${c}_${p}_${f}_${v}${suffix.toLowerCase()}.png`;
+      const ext = file.ext === 'psd' ? 'psd' : 'png';
+      if (!/^(@[0-9a-z.]{1,12})?$/i.test(suffix) || (ext === 'png' && !suffix)) throw new Error('Misura non valida');
+      if (ext === 'png' ? !isPng(file.bytes) : !isPsd(file.bytes)) throw new Error(`Il file esportato non è un ${ext.toUpperCase()}`);
+      const name = `${c}_${p}_${f}_${v}${suffix.toLowerCase()}.${ext}`;
       await store.write(`${dir}/${name}`, file.bytes);
-      exports.push({ file: name, width: file.width | 0, height: file.height | 0, label: suffix });
+      exports.push({ file: name, width: file.width | 0, height: file.height | 0, label: ext === 'psd' ? 'PSD' : suffix });
     }
     if (preview && isPng(preview)) await store.write(`${dir}/preview.png`, preview);
     const saved = { ...doc, format: f, variantName, exports, updatedAt: new Date().toISOString(), by: author, v: 1 };
@@ -442,6 +491,21 @@ function archive(store, { author = os.userInfo().username } = {}) {
     const stale = present.filter((n) => !keep.has(n)).map((n) => `${dir}/${n}`);
     if (stale.length) await store.remove(stale);
     return { format: f, variant: v, name: variantName, updatedAt: saved.updatedAt, by: author, exports };
+  }
+
+  /** tutte le versioni (una per formato) di una variante: { formato: lockup.json } */
+  async function loadVariant(c, p, v) {
+    assertId(v, 'Variante');
+    const { dirs: formats } = await store.list(`${pKey(c, p)}/lockup`);
+    const out = {};
+    await Promise.all(
+      formats.filter((f) => ID_RE.test(f)).map(async (f) => {
+        const doc = await readJson(store, `${vKey(c, p, f, v)}/lockup.json`);
+        if (doc) out[f] = doc;
+      })
+    );
+    if (!Object.keys(out).length) throw new Error('Lockup non trovato');
+    return out;
   }
 
   async function deleteLockup(c, p, f, v) {
@@ -472,6 +536,10 @@ function archive(store, { author = os.userInfo().username } = {}) {
     updateProject,
     setAsset,
     getAsset,
+    addLogos,
+    renameLogo,
+    removeLogo,
+    loadVariant,
     bollini,
     bollinoBytes,
     addBollini,
@@ -485,6 +553,7 @@ function archive(store, { author = os.userInfo().username } = {}) {
   };
 }
 
+const isPsd = (b) => Buffer.isBuffer(b) && b.length > 26 && b.readUInt32BE(0) === 0x38425053; // "8BPS"
 const isPng = (b) => Buffer.isBuffer(b) && b.length > 8 && b.readUInt32BE(0) === 0x89504e47;
 
 module.exports = { slugify, assertId, assertKey, FolderStore, SupabaseStore, makeStore, archive, FONT_EXT, IMAGE_EXT };
