@@ -7,11 +7,15 @@ import UpdateBanner from './components/UpdateBanner';
 import Sidebar from './components/Sidebar';
 import Organizer from './components/Organizer';
 import History from './components/History';
+import TransferView from './components/TransferView';
+import LockupView from './components/LockupView';
 
 const VIEWS = [
   { id: 'pulizia', title: 'Pulizia' },
   { id: 'riorganizza', title: 'Riorganizza' },
   { id: 'cronologia', title: 'Cronologia' },
+  { id: 'trasferimento', title: 'Trasferimento' },
+  { id: 'lockup', title: 'Lockup' },
 ];
 
 const LEVELS = [
@@ -23,6 +27,11 @@ const LEVELS = [
 export default function App() {
   const [view, setView] = useState('pulizia');
   const [orgBusy, setOrgBusy] = useState(false);
+  // Lockup: montato alla prima apertura e poi tenuto vivo (un lockup in modifica non si perde)
+  const [lockupSeen, setLockupSeen] = useState(false);
+  useEffect(() => {
+    if (view === 'lockup') setLockupSeen(true);
+  }, [view]);
   const [phase, setPhase] = useState('idle'); // idle | scanning | ready
   const [progress, setProgress] = useState({ scanned: 0, current: '' });
   const [groups, setGroups] = useState([]);
@@ -269,7 +278,11 @@ export default function App() {
               ))}
             </nav>
           </div>
-          {disk?.total ? (
+          {view === 'trasferimento' ? (
+            <p className="mt-1 text-[13px] text-muted">Copia i progetti da un disco all’altro, ognuno al suo posto.</p>
+          ) : view === 'lockup' ? (
+            <p className="mt-1 text-[13px] text-muted">Logo, scritta e bollini in PNG trasparenti, dentro le safe area dei social.</p>
+          ) : disk?.total ? (
             <div className="mt-2 w-72">
               <div className="h-1.5 overflow-hidden rounded-full bg-raised">
                 <div className="h-full rounded-full bg-text" style={{ width: `${Math.min(100, (used / disk.total) * 100)}%` }} />
@@ -301,7 +314,7 @@ export default function App() {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {view !== 'cronologia' && <Sidebar
+        {(view === 'pulizia' || view === 'riorganizza') && <Sidebar
           disks={disks}
           diskId={diskId}
           folders={folders}
@@ -317,6 +330,17 @@ export default function App() {
             {api.isMock && <MockNote />}
             <Organizer disk={disk} resetKey={excludedKey} onBusy={setOrgBusy} onOpenHistory={() => setView('cronologia')} />
           </main>
+        )}
+        {view === 'trasferimento' && (
+          <main className="min-w-0 flex-1 overflow-y-auto px-8 py-6">
+            <UpdateBanner />
+            <TransferView disks={disks} onRefreshDisks={refreshDisks} />
+          </main>
+        )}
+        {lockupSeen && (
+          <div className={`min-h-0 min-w-0 flex-1 ${view === 'lockup' ? 'flex' : 'hidden'}`}>
+            <LockupView />
+          </div>
         )}
         {view === 'cronologia' && (
           <main className="min-w-0 flex-1 overflow-y-auto px-8 py-6">

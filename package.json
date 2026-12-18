@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "vite build",
     "start": "electron .",
-    "test": "node electron/selftest.cjs",
+    "test": "node electron/selftest.cjs && node electron/lockup-selftest.cjs",
     "dist": "vite build && electron-builder --mac --arm64 --x64 --publish never"
   },
   "devDependencies": {
@@ -31,6 +31,7 @@
       "dist/**",
       "electron/**",
       "!electron/selftest.cjs",
+      "!electron/lockup-selftest.cjs",
       "package.json"
     ],
     "directories": {
@@ -45,7 +46,11 @@
       "category": "public.app-category.utilities",
       "identity": "-",
       "hardenedRuntime": false,
-      "gatekeeperAssess": false
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSRemovableVolumesUsageDescription": "Fidati legge i dischi esterni per analizzarli e per copiare i progetti.",
+        "NSNetworkVolumesUsageDescription": "Fidati legge i dischi virtuali e di rete (per esempio quelli montati da Disk Drill) per copiarne i progetti."
+      }
     },
     "publish": null
   }

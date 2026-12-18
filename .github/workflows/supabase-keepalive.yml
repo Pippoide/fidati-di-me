@@ -1,0 +1,47 @@
+# Tiene sveglio il progetto Supabase gratuito dell'archivio lockup.
+# Supabase mette in pausa i progetti Free dopo una settimana senza richieste: questo
+# workflow ne fa una ogni 2 giorni, anche quando nessun Mac ha Fidati aperta.
+#
+# Configurazione (una volta): GitHub → Settings → Secrets and variables → Actions →
+#   SUPABASE_URL   es. https://abcdefgh.supabase.co
+#   SUPABASE_KEY   la chiave anon / publishable
+# Senza i due secrets il workflow non fa nulla (e non fallisce).
+# Nota: GitHub esegue i workflow programmati solo dal branch predefinito (main).
+name: Supabase sempre attivo
+
+on:
+  schedule:
+    - cron: '17 7 */2 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Battito verso Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          BUCKET: lockup
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
+            echo "::notice::SUPABASE_URL o SUPABASE_KEY non impostati: niente da fare."
+            exit 0
+          fi
+          URL="${SUPABASE_URL%/}"
+          NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          # scrittura di un file minuscolo (conta come attività anche sul database)
+          curl -fsS -X POST "$URL/storage/v1/object/$BUCKET/keepalive/github.json" \
+            -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY" \
+            -H "x-upsert: true" -H "Content-Type: application/json" \
+            --data "{\"at\":\"$NOW\",\"who\":\"github\"}"
+          echo
+          # e una lettura, per controllo
+          curl -fsS -X POST "$URL/storage/v1/object/list/$BUCKET" \
+            -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY" \
+            -H "Content-Type: application/json" --data '{"prefix":"keepalive/","limit":10}'
+          echo
+          echo "Supabase sveglio: $NOW"

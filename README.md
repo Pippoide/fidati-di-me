@@ -15,6 +15,15 @@ Gira in una finestra sua, non nel browser, e si aggiorna da sola tramite GitHub.
 3. Al primo avvio macOS la blocca, perché l'app non ha un certificato Apple a pagamento: vai in *Impostazioni di Sistema → Privacy e sicurezza* e premi **Apri comunque**. Si fa una volta sola.
 4. Per un'analisi completa: *Privacy e sicurezza → Accesso completo al disco* → attiva **Fidati**.
 
+### Due varianti: Fidati e Fidati BK
+
+Nelle [Releases](https://github.com/Pippoide/fidati-di-me/releases) trovi due app:
+
+- **Fidati** (release `v1.0.N`, dal branch `build`): la versione principale.
+- **Fidati BK** (release `v1.0.N-bk`, marcate *Pre-release*, dal branch `Build_BK`): la seconda variante, con in più il **Trasferimento ordinato**. File `Fidati-BK-….dmg`.
+
+Sono due app separate (nome e identificativo diversi): puoi installarle entrambe in **Applicazioni**. Ognuna ha le sue impostazioni e si aggiorna solo con le proprie release. Nell'intestazione di Fidati BK compare l'etichetta **BK**.
+
 ### Aggiornamenti
 
 All'avvio Fidati controlla se su GitHub c'è una versione più nuova. Se c'è, compare un avviso con il pulsante **Aggiorna e riavvia**: l'app scarica la nuova versione, sostituisce sé stessa e si riapre.
@@ -30,6 +39,8 @@ All'avvio Fidati controlla se su GitHub c'è una versione più nuova. Se c'è, c
 | --- | --- |
 | `dev` | Dove si lavora. I push qui non producono nulla. |
 | `build` | Rilascio. Ogni push qui fa partire la build su GitHub. |
+| `Dev_BK` | Dove si lavora sulla variante **Fidati BK**. I push qui non producono nulla. |
+| `Build_BK` | Rilascio di **Fidati BK**. Ogni push pubblica una release `v1.0.N-bk`. |
 
 Quando `dev` è pronto, portalo in `build` (pull request `dev → build` su GitHub, oppure `git checkout build && git merge dev && git push`). GitHub Actions (`.github/workflows/build.yml`) allora:
 
@@ -198,6 +209,76 @@ Prima di ripristinare ti avviso se il file è stato modificato dopo lo spostamen
 
 > Per riprendere file dal Cestino del disco di sistema serve "Accesso completo al disco".
 
+### Trasferimento ordinato
+
+Dalla scheda **Trasferimento ordinato** in alto copi i progetti da un disco (o cartella) di partenza a uno di arrivo, mettendo ognuno al suo posto nella gerarchia che c'è già all'arrivo. **È solo una copia**: la partenza non viene spostata né modificata, e un file che esiste già all'arrivo non viene mai sovrascritto.
+
+1. **Partenza e arrivo**: scegli un disco collegato o una cartella qualsiasi per ciascuno. Come partenza va bene anche un disco di **sola lettura**, compresi i dischi virtuali di **Disk Drill** (*Mount found items as disk*, di solito chiamato `Recoverable`, o un'immagine aperta da Disk Drill): Fidati li trova anche se sono montati fuori da `/Volumes` e li segna con l'etichetta *Disk Drill · sola lettura*. Al primo accesso macOS può chiedere il permesso di leggere un "volume di rete" o un "volume rimovibile": rispondi **Consenti**. Come arrivo servono invece un disco o una cartella scrivibili.
+
+   **Disco che il Finder non mostra** (lo legge solo Disk Drill): vuol dire che macOS non è riuscito ad aprirlo, per un formato che non supporta (es. Linux ext4) o perché danneggiato. Fidati lo elenca sotto *Collegati ma non aperti da macOS* e prova ad aprirlo **in sola lettura** (`diskutil mount readOnly`, non scrive nulla sul disco). Se macOS non ci riesce, la strada è Disk Drill: scansione → *Mount found items as disk* (Disk Drill PRO) → il disco "Recoverable" compare in Fidati come partenza.
+2. **Struttura**: Fidati legge le cartelle e propone la gerarchia, ad esempio `Cliente / Anno / Progetto / Sottoprogetto`, con gli esempi trovati a ogni livello. Riconosce gli anni (`2024`, `2025`…) e capisce dove inizia il contenuto (cartelle come `Assets`, `Export`, `Links` o che contengono file `.prproj`, `.aep`, `.psd`, `.ai`, `.indd`…). Correggi le etichette o il numero di livelli e **conferma l'ordine**.
+3. **Piano**: scende livello per livello. Se la cartella esiste già all'arrivo ci entra; la prima che non esiste viene copiata lì dentro, intera. Se esiste anche l'ultimo livello, aggiunge solo i file mancanti. Esempio:
+
+   ```
+   HD A                                  HD B
+   Rossi/2025/Spot Estate/               Rossi/2025/Spot Estate/
+       Sottoprogetto 1A/Assets, Export       Sottoprogetto 1B
+       Sottoprogetto 2                   Rossi/2025/Progetto 2
+   ```
+
+   `Spot Estate` esiste in entrambi, quindi `Sottoprogetto 1A` e `Sottoprogetto 2` vengono copiati dentro `HD B/Rossi/2025/Spot Estate`, accanto a `Sottoprogetto 1B`, che resta com'è.
+
+   Ogni voce dice dove andrebbe e perché: *corrispondenza esatta* (stesso nome, a meno di maiuscole, accenti, `_` e `-`), *nome simile* (es. `SpotEstate` ↔ `Spot Estate`, da verificare), *stesso nome in un altro punto dell'arrivo* (te lo propone come alternativa). Le voci dubbie partono **non selezionate**. Nomi che differiscono per numeri o sigle (`Sottoprogetto 1A` e `1B`) non vengono mai considerati la stessa cartella.
+4. **Selezione e copia**: spunta cosa copiare e conferma. Con **Scegli dove…** mandi una voce nella cartella che preferisci (dentro l'arrivo). Quello che non selezioni resta alla partenza e lo ritrovi in *Non selezionati* anche dopo la copia, per sistemarlo a mano.
+
+Ogni copia viene annotata in `~/Library/Application Support/Fidati/trasferimenti.log`. Prima di iniziare Fidati controlla che all'arrivo ci sia abbastanza spazio; puoi interrompere in qualsiasi momento (quanto già copiato resta).
+
+
+### Lockup
+
+Dalla scheda **Lockup** crei PNG con trasparenza che contengono **logo**, **scritta** (nel font del progetto) e **bollini**, posizionati dentro le *safe area* dei formati social. I lockup finiscono in un **archivio comune a tutte le app Fidati** (anche Fidati BK), diviso per **Cliente › Progetto › Formato › Variante**.
+
+1. **Cliente e progetto**: nella colonna a sinistra, *+ Nuovo cliente* e poi *+ Progetto*.
+2. **Materiali del progetto**: carica il **logo** (PNG con trasparenza o SVG) e il **font** (OTF, TTF, WOFF, WOFF2), scrivi la **scritta predefinita** e il suo colore. Valgono per tutti i lockup del progetto.
+3. **Nuovo lockup**: scegli un formato. L'editor applica le regole:
+   - **logo** in alto a sinistra, **scritta** in alto a destra, **bollini** in basso a sinistra, ognuno attaccato al suo angolo della safe area;
+   - le dimensioni partono proporzionate al formato; se due elementi si sovrappongono o uno non ci sta, si rimpiccioliscono da soli;
+   - poi sei libero: trascini gli elementi, cambi dimensione del logo, dimensione, spaziatura, interlinea, colore e allineamento della scritta, scegli i bollini (nell'ordine in cui li selezioni) e un altro angolo per ciascun elemento. **Nessun elemento può uscire dalla safe area**: trascinato fuori si ferma al bordo, ingrandito troppo non cresce più.
+   - in rosso le zone vietate, in giallo quelle in cui la piattaforma può coprire l'immagine (consentite ma segnalate).
+4. **Variante**: ogni formato può avere più varianti (es. *Con scritta*, *Senza scritta*, *VM14*). Salvando con un nome nuovo ne crei un'altra.
+5. **Esporta**: PNG trasparente in più misure (@0.5x, @1x, @2x, @3x e una larghezza su misura). *Salva nell'archivio* lo rende disponibile a tutti; *Scarica* salva i PNG in una cartella, divisi `Cliente/Progetto/Formato/Variante`.
+
+I **bollini** sono una libreria comune a tutti i clienti: si importano da *Archivio e bollini* (in basso a sinistra), per esempio dalla cartella `Documenti/Bollini`.
+
+**Formati e safe area** sono in `src/lib/formats.js`, misurati al pixel sulle immagini di riferimento (`Documenti/Social Safe Area`): 9:16 (TikTok/Snapchat/IG, IG Reels D+, TikTok D+), copertina Reels, 4:5, 3:4, copertina YouTube. Per aggiungere un formato basta un oggetto in più con i rettangoli della zona libera.
+
+#### Dove sta l'archivio
+
+Si sceglie in *Archivio e bollini*. La scelta vale per tutte le app Fidati di quel Mac (è salvata in `~/Library/Application Support/Fidati Lockup/config.json`).
+
+- **Cartella condivisa** (predefinita: `~/Library/Application Support/Fidati Lockup/Archivio`). Puoi indicare una cartella dentro **Google Drive** o **Dropbox** per Mac: ogni Mac che la sincronizza vede gli stessi lockup. Usa un account dello studio, non personale.
+- **Supabase** (gratuito, nessuna sincronizzazione di cartelle). Una volta sola:
+  1. crea un account su [supabase.com](https://supabase.com) con l'email dello studio e un nuovo progetto (piano *Free*);
+  2. in *SQL Editor* esegui:
+
+     ```sql
+     insert into storage.buckets (id, name, public) values ('lockup', 'lockup', false) on conflict do nothing;
+     create policy "fidati lockup lettura"  on storage.objects for select to anon using (bucket_id = 'lockup');
+     create policy "fidati lockup scrittura" on storage.objects for insert to anon with check (bucket_id = 'lockup');
+     create policy "fidati lockup modifica" on storage.objects for update to anon using (bucket_id = 'lockup');
+     create policy "fidati lockup elimina"  on storage.objects for delete to anon using (bucket_id = 'lockup');
+     ```
+  3. in *Project Settings → API* copia **Project URL** e la chiave **anon / publishable**;
+  4. in Fidati: *Archivio e bollini → Supabase*, incolla URL e chiave, **Collega e prova**. Fidati salva la configurazione solo se riesce davvero a scrivere, rileggere e cancellare un file di prova.
+
+  Da sapere: con queste regole chiunque abbia URL e chiave può leggere e scrivere nel bucket, quindi la chiave va tenuta dentro lo studio. Il piano gratuito ha 1 GB di spazio (un lockup @1x+@2x pesa in genere poche centinaia di KB) e mette in pausa i progetti inattivi da una settimana. Per evitarlo:
+  - ogni app Fidati collegata a Supabase manda un piccolo "battito" all'avvio e poi una volta al giorno (scrive `keepalive/app.json` nel bucket);
+  - il workflow `.github/workflows/supabase-keepalive.yml` fa lo stesso ogni 2 giorni da GitHub, anche se nessun Mac ha Fidati aperta. Basta aggiungere i secrets `SUPABASE_URL` e `SUPABASE_KEY` in *GitHub → Settings → Secrets and variables → Actions*. GitHub esegue i workflow programmati solo dal branch predefinito (`main`) e li sospende se il repository resta 60 giorni senza commit: in quel caso si riattivano dalla scheda *Actions*.
+
+  Se il progetto finisse comunque in pausa, si riattiva dalla dashboard di Supabase.
+
+L'archivio è fatto di file semplici (`clienti/<cliente>/<progetto>/lockup/<formato>/<variante>/…` con un `lockup.json` che descrive la composizione), quindi resta leggibile anche senza Fidati.
+
 ---
 
 ## Sicurezza
@@ -207,7 +288,9 @@ Prima di ripristinare ti avviso se il file è stato modificato dopo lo spostamen
 - Ogni file viene ricontrollato al momento dell'eliminazione: se non sta più sul disco analizzato (o il disco è stato scollegato), non si tocca.
 - I link simbolici non vengono mai seguiti, e l'analisi non entra in altri dischi montati dentro una cartella.
 - Riorganizza sposta solo file del disco scelto, fuori da `~/Library`, dalle app, dalle cartelle nascoste ed escluse (`assertMovable` in `electron/organizer.cjs`), e ricontrolla ogni file prima di spostarlo: se è cambiato dopo l'analisi non lo tocca.
-- L'app non chiede la password di amministratore e non si collega a internet (tranne per controllare gli aggiornamenti).
+- Il trasferimento ordinato legge soltanto la partenza; all'arrivo crea file con copia esclusiva (`COPYFILE_EXCL`), quindi un file esistente non si sovrascrive. Rifiuta destinazioni fuori dall'arrivo o dentro la partenza, e partenza e arrivo annidati l'una nell'altra.
+- Lockup: l'interfaccia manda solo identificativi (cliente, progetto, formato, variante) che vengono controllati prima di diventare un percorso o una chiave dell'archivio; nessuno può scrivere fuori dalla cartella dell'archivio. La chiave Supabase resta nel processo di sistema e non torna mai all'interfaccia.
+- L'app non chiede la password di amministratore. Si collega a internet solo per gli aggiornamenti e, se lo scegli, per l'archivio lockup su Supabase.
 
 Puoi verificare la logica su file finti, senza toccare nulla di reale:
 
@@ -238,9 +321,13 @@ fidati/
 │   │   ├── ProjectCard.jsx un progetto proposto, con cliente, film/serie e lavorazione modificabili
 │   │   ├── Rubrica.jsx     clienti, sigle e film/serie riconosciuti
 │   │   ├── History.jsx     sezione Cronologia e ripristino
+│   │   ├── LockupView.jsx  lockup: clienti, progetti, archivio, impostazioni
+│   │   ├── LockupEditor.jsx editor di un lockup ed esportazione PNG
 │   │   └── UpdateBanner.jsx
 │   └── lib/
 │       ├── api.js          ponte verso il sistema + dati di esempio
+│       ├── formats.js      formati, safe area e regole di posizionamento
+│       ├── compose.js      misura e disegno dei lockup (anteprima = PNG)
 │       └── format.js       formattazione di byte e percorsi
 └── electron/               ── SISTEMA (Node) ──
     ├── main.cjs            finestra e comunicazione con l'interfaccia
@@ -254,6 +341,7 @@ fidati/
     ├── rubrica.cjs         rubrica, legenda delle sigle e lettura della nomenclatura
     ├── metadata.cjs        titolo e parole chiave XMP, titolo dei PDF
     ├── journal.cjs         Cronologia: registro persistente e ripristino
+    ├── lockup.cjs          archivio lockup (cartella o Supabase)
     └── selftest.cjs        test su file finti
 ```
 

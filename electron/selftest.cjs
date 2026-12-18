@@ -194,7 +194,7 @@ const dev = (p) => fs.lstatSync(p).dev;
     fs.symlinkSync('/', path.join(volumes, 'Macintosh HD'));
     write('Backups.backupdb/x', 10, path.join(volumes, 'Backup TM'));
     write('System/Library/CoreServices/SystemVersion.plist', 10, path.join(volumes, 'Vecchio Mac'));
-    const disks = await listDisks({ volumesDir: volumes, home });
+    const disks = await listDisks({ volumesDir: volumes, home, mounts: [] });
     assert.deepStrictEqual(
       disks.map((d) => [d.name, d.kind, d.disabled || null]),
       [
@@ -204,6 +204,67 @@ const dev = (p) => fs.lstatSync(p).dev;
         ['Vecchio Mac', 'external', 'Contiene un’installazione di macOS'],
       ]
     );
+
+    // Disk Drill: disco virtuale di sola lettura, anche fuori da /Volumes e senza capacità dichiarata
+    const { parseMount } = require('./disks.cjs');
+    const dd = path.join(root, 'mnt', 'Recoverable');
+    write('Rossi/2025/Spot/v1.prproj', 10, dd);
+    const mounts = parseMount(
+      [
+        '/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)',
+        '/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)',
+        `localhost:/Recoverable on ${dd} (nfs, nodev, nosuid, read-only, mounted by utente)`,
+      ].join('\n')
+    );
+    assert.deepStrictEqual(mounts[2], { source: 'localhost:/Recoverable', point: dd, type: 'nfs', readOnly: true });
+    const withDD = await listDisks({ volumesDir: volumes, home, mounts });
+    const rec = withDD.find((d) => d.name === 'Recoverable');
+    assert.ok(rec, 'il disco di Disk Drill compare nell’elenco');
+    assert.strictEqual(rec.readOnly, true);
+    assert.strictEqual(rec.note, 'Disk Drill');
+    assert.strictEqual(rec.disabled, 'Disco di sola lettura', 'non si pulisce, ma si può leggere');
+    assert.strictEqual(withDD.length, disks.length + 1, 'niente dischi di sistema in più');
+    {
+      const T = require('./transfer.cjs');
+      const r = await T.readTree(rec.root);
+      assert.strictEqual(T.detectLevels(r.tree).levels[0].examples[0], 'Rossi');
+    }
+
+    // dischi collegati ma non aperti da macOS (diskutil list -plist external)
+    const { parseUnmounted } = require('./disks.cjs');
+    const un = parseUnmounted({
+      AllDisksAndPartitions: [
+        {
+          DeviceIdentifier: 'disk4', Content: 'GUID_partition_scheme', Size: 2e12,
+          Partitions: [
+            { DeviceIdentifier: 'disk4s1', Content: 'EFI', VolumeName: 'EFI', Size: 2e8 },
+            { DeviceIdentifier: 'disk4s2', Content: 'Linux Filesystem', Size: 1.9e12 },
+          ],
+        },
+        {
+          DeviceIdentifier: 'disk5', Content: 'GUID_partition_scheme', Size: 1e12,
+          Partitions: [{ DeviceIdentifier: 'disk5s2', Content: 'Microsoft Basic Data', VolumeName: 'LAVORI', Size: 1e12, MountPoint: '/Volumes/LAVORI' }],
+        },
+        {
+          DeviceIdentifier: 'disk7', Content: 'EF57347C-0000-11AA-AA11-00306543ECAC', Size: 5e11,
+          APFSPhysicalStores: [{ DeviceIdentifier: 'disk6s2' }],
+          APFSVolumes: [
+            { DeviceIdentifier: 'disk7s1', VolumeName: 'Progetti', Size: 5e11 },
+            { DeviceIdentifier: 'disk7s2', VolumeName: 'Preboot', Size: 1e9 },
+          ],
+        },
+        { DeviceIdentifier: 'disk8', Content: '', Size: 5e11 },
+      ],
+    });
+    assert.deepStrictEqual(
+      un.map((v) => [v.id, v.name, v.format, v.supported]),
+      [
+        ['disk4s2', 'Volume disk4s2', 'Linux (ext4 o simili)', false],
+        ['disk7s1', 'Progetti', 'APFS', true],
+        ['disk8', 'Disco disk8', 'Sconosciuto', false],
+      ]
+    );
+    await assert.rejects(require('./disks.cjs').mountReadOnly('disk4s2; rm -rf /'), /non valido/);
 
     const sys = disks[0];
     const folders = await listFolders(sys, { excluded: excl, home });
@@ -241,6 +302,113 @@ const dev = (p) => fs.lstatSync(p).dev;
     assert.strictEqual((await check({ current: '1.0.4', arch: 'arm64', fetchImpl: fake({ tag_name: 'v1.0.5', assets, html_url: 'x' }) })).latest, '1.0.5');
     assert.strictEqual((await check({ current: '1.0.5', arch: 'arm64', fetchImpl: fake({ tag_name: 'v1.0.5', assets }) })).latest, undefined);
     assert.strictEqual((await check({ current: '1.0.0', fetchImpl: fake({}, 404) })).latest, undefined);
+    // due varianti: Fidati segue solo le release normali, Fidati BK solo quelle -bk
+    const bkBase = 'https://github.com/Pippoide/fidati-di-me/releases/download/v1.0.9-bk/';
+    const bkAssets = [{ name: 'Fidati-BK-1.0.9-arm64.zip', browser_download_url: bkBase + 'Fidati-BK-1.0.9-arm64.zip' }];
+    assert.strictEqual(pickAsset([...assets, ...bkAssets], 'arm64', 'bk').name, 'Fidati-BK-1.0.9-arm64.zip');
+    assert.strictEqual(pickAsset(bkAssets, 'arm64'), undefined, 'Fidati non installa mai lo zip BK');
+    const list = [
+      { tag_name: 'v1.0.10', assets },
+      { tag_name: 'v1.0.9-bk', assets: bkAssets, html_url: 'bk' },
+    ];
+    assert.strictEqual((await check({ current: '1.0.4', arch: 'arm64', channel: 'bk', fetchImpl: fake(list) })).latest, '1.0.9');
+    assert.strictEqual((await check({ current: '1.0.9', arch: 'arm64', channel: 'bk', fetchImpl: fake(list) })).latest, undefined);
+    assert.strictEqual((await check({ current: '1.0.4', arch: 'arm64', fetchImpl: fake({ tag_name: 'v1.0.9-bk', assets: bkAssets }) })).latest, undefined);
+  }
+
+  // ── 8. trasferimento ordinato: l'esempio HD A → HD B ─────────────────────
+  {
+    const T = require('./transfer.cjs');
+    const A = path.join(root, 'HD A');
+    const B = path.join(root, 'HD B');
+    write('Rossi/2025/Spot Estate/Sottoprogetto 1A/Assets/logo.png', 3000, A);
+    write('Rossi/2025/Spot Estate/Sottoprogetto 1A/Export/spot.mp4', 9000, A);
+    write('Rossi/2025/Spot Estate/Sottoprogetto 1A/spot.prproj', 2000, A);
+    write('Rossi/2025/Spot Estate/Sottoprogetto 2/post.ai', 1000, A);
+    write('Rossi/2025/Spot Estate/Montaggio/v1.prproj', 1000, A);
+    write('Rossi/2025/Spot Estate/Montaggio/v2.prproj', 1000, A);
+    write('Rossi/2025/Spot Estate/brief.pdf', 500, A);
+    write('Rossi/2024/Catalogo/Stampa/catalogo.indd', 4000, A);
+    write('Bianchi/2025/Logo/Def/logo.ai', 1500, A);
+    write('Verdi/2025/SpotEstate/Social/reel.psd', 1500, A);
+    write('Rossi/2025/Spot Estate/Sottoprogetto 1B/x.psd', 100, B);
+    write('Rossi/2025/Spot Estate/Montaggio/v1.prproj', 7, B); // diverso: NON va sovrascritto
+    write('Rossi/2025/Progetto 2/y.psd', 100, B);
+    write('Verdi/2025/Spot Estate/Social/reel.psd', 77, B);
+    write('Archivio/Bianchi/vecchio.ai', 100, B);
+    const before = fs.readFileSync(path.join(A, 'Rossi/2025/Spot Estate/Sottoprogetto 1A/Export/spot.mp4'));
+
+    const src = await T.readTree(A);
+    const dst = await T.readTree(B);
+    const det = T.detectLevels(src.tree);
+    assert.strictEqual(det.suggested, 4, 'Cliente / Anno / Progetto / Sottoprogetto');
+    assert.deepStrictEqual(det.levels.map((l) => l.role), ['Cliente', 'Anno', 'Progetto', 'Sottoprogetto', 'Contenuto']);
+
+    const plan = await T.buildPlan({ srcTree: src.tree, destTree: dst.tree, depth: 4, roles: det.levels.map((l) => l.role) });
+    const at = (rel) => plan.find((e) => path.relative(A, e.srcDir) === rel);
+    const to = (e) => path.relative(B, e.destDir);
+
+    // Spot Estate esiste in entrambi: dentro ci va solo il Sottoprogetto 1A (e il 2)
+    assert.strictEqual(at('Rossi/2025/Spot Estate/Sottoprogetto 1A').kind, 'new');
+    assert.strictEqual(to(at('Rossi/2025/Spot Estate/Sottoprogetto 1A')), 'Rossi/2025/Spot Estate/Sottoprogetto 1A');
+    assert.strictEqual(at('Rossi/2025/Spot Estate/Sottoprogetto 1A').files, 3);
+    assert.strictEqual(to(at('Rossi/2025/Spot Estate/Sottoprogetto 2')), 'Rossi/2025/Spot Estate/Sottoprogetto 2');
+    assert.ok(!at('Rossi/2025/Spot Estate/Sottoprogetto 1B'), 'quello che c’è solo all’arrivo non si tocca');
+    // Montaggio c'è già: si aggiunge solo v2, v1 resta quello dell'arrivo
+    const mont = at('Rossi/2025/Spot Estate/Montaggio');
+    assert.strictEqual(mont.kind, 'merge');
+    assert.deepStrictEqual([mont.files, mont.skipped], [1, 1]);
+    // file sciolti nel progetto
+    assert.strictEqual(at('Rossi/2025/Spot Estate').kind, 'loose');
+    // un anno che manca: si crea dentro il cliente che c'è già
+    assert.strictEqual(to(at('Rossi/2024')), 'Rossi/2024');
+    // un cliente nuovo, ma con lo stesso nome altrove: suggerito e non selezionato
+    const bianchi = at('Bianchi');
+    assert.strictEqual(bianchi.kind, 'new');
+    assert.strictEqual(bianchi.selected, false);
+    assert.strictEqual(path.relative(B, bianchi.suggestions[0].destDir), 'Archivio/Bianchi');
+    // nome simile (SpotEstate ↔ Spot Estate): proposto ma da verificare
+    const verdi = at('Verdi/2025/SpotEstate/Social');
+    assert.strictEqual(verdi.match, 'similar');
+    assert.strictEqual(verdi.selected, false);
+    assert.strictEqual(verdi.kind, 'present', 'reel.psd c’è già all’arrivo');
+
+    // copia di tutto ciò che è selezionato
+    const ctx = { srcRoot: A, destRoot: B };
+    for (const e of plan.filter((x) => x.selected)) {
+      const r = await T.copyEntry(e, ctx);
+      assert.deepStrictEqual(r.errors, []);
+    }
+    assert.ok(fs.existsSync(path.join(B, 'Rossi/2025/Spot Estate/Sottoprogetto 1A/Export/spot.mp4')));
+    assert.ok(fs.existsSync(path.join(B, 'Rossi/2025/Spot Estate/Sottoprogetto 1A/Assets/logo.png')));
+    assert.ok(fs.existsSync(path.join(B, 'Rossi/2025/Spot Estate/Montaggio/v2.prproj')));
+    assert.ok(fs.existsSync(path.join(B, 'Rossi/2025/Spot Estate/brief.pdf')));
+    assert.ok(fs.existsSync(path.join(B, 'Rossi/2024/Catalogo/Stampa/catalogo.indd')));
+    assert.strictEqual(fs.statSync(path.join(B, 'Rossi/2025/Spot Estate/Montaggio/v1.prproj')).size, 7, 'nessuna sovrascrittura');
+    assert.ok(!fs.existsSync(path.join(B, 'Bianchi')), 'i non selezionati restano dove sono');
+    // la partenza è intatta
+    assert.ok(before.equals(fs.readFileSync(path.join(A, 'Rossi/2025/Spot Estate/Sottoprogetto 1A/Export/spot.mp4'))));
+    assert.ok(fs.existsSync(path.join(A, 'Bianchi/2025/Logo/Def/logo.ai')));
+
+    // rifacendo il piano, quello copiato risulta "già presente"
+    const again = await T.buildPlan({ srcTree: (await T.readTree(A)).tree, destTree: (await T.readTree(B)).tree, depth: 4, roles: [] });
+    assert.ok(again.filter((e) => e.selected).length === 0, 'niente da ricopiare');
+
+    // destinazione scelta dall'utente per un non selezionato
+    const moved = await T.remeasure(bianchi, path.join(B, 'Da sistemare', 'Bianchi'), { match: 'manual' });
+    await T.copyEntry(moved, ctx);
+    assert.ok(fs.existsSync(path.join(B, 'Da sistemare/Bianchi/2025/Logo/Def/logo.ai')));
+
+    // barriere: mai copiare fuori dall'arrivo o dentro la partenza
+    assert.throws(() => T.assertCopyTarget(path.join(root, 'altrove'), ctx), /fuori/);
+    assert.throws(() => T.assertCopyTarget(path.join(B, '../HD A/x'), ctx));
+    assert.throws(() => T.assertCopyTarget(path.join(A, 'x'), { srcRoot: A, destRoot: root }), /partenza/);
+    assert.strictEqual(T.compareNames('2024', '2025'), null);
+    assert.strictEqual(T.compareNames('Spot Estate', 'spot-estate'), 'exact');
+    assert.strictEqual(T.compareNames('Sottoprogetto 1A', 'Sottoprogetto 1B'), null);
+    assert.strictEqual(T.compareNames('Progetto A', 'Progetto B'), null);
+    assert.strictEqual(T.compareNames('Catalgo 2024', 'Catalogo 2024'), 'similar');
+    assert.strictEqual(T.compareNames('01 Brief', 'Brief'), 'similar');
   }
 
   // ── 8. Riorganizza: progetti, collegamenti, versioni, da smistare ───────
