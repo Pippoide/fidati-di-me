@@ -430,9 +430,11 @@ export default function Organizer({ disk, resetKey, onBusy, onOpenHistory }) {
               >
                 Apri la cartella dei clienti
               </button>
-              <button className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[12px] hover:bg-raised" onClick={onOpenHistory}>
+              {onOpenHistory && (
+                <button className="rounded-lg border border-line bg-panel px-3 py-1.5 text-[12px] hover:bg-raised" onClick={onOpenHistory}>
                 Cronologia
               </button>
+              )}
               <button
                 className="rounded-lg px-3 py-1.5 text-[12px] text-muted hover:bg-raised hover:text-text"
                 onClick={() => setPhase('setup')}

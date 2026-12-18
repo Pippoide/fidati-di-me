@@ -1,8 +1,8 @@
 # Fidati
 
-Una piccola app per macOS che analizza le cartelle del tuo Mac, raggruppa i file per tipo e ti aiuta a liberare spazio senza rompere niente. Riordina anche i progetti di lavoro (soprattutto Adobe) in una cartella per cliente, e tiene una cronologia di ogni spostamento per poter tornare indietro.
+Una piccola app per macOS che analizza le cartelle del tuo Mac, raggruppa i file per tipo e ti aiuta a liberare spazio senza rompere niente. Riordina anche i progetti di lavoro (soprattutto Adobe) in una cartella per cliente, tiene una cronologia di ogni spostamento per poter tornare indietro, copia i progetti tra due dischi e crea i lockup per i social.
 
-L'app ha tre sezioni: **Pulizia**, **Riorganizza** e **Cronologia**.
+L'app ha cinque sezioni (pannelli): **Pulizia**, **Riorganizza**, **Cronologia**, **Trasferimento** e **Lockup**. Ognuna si può spegnere o togliere: vedi [Pannelli](#pannelli-accendere-spegnere-togliere).
 
 Gira in una finestra sua, non nel browser, e si aggiorna da sola tramite GitHub. L'interfaccia è scritta in **React** e **Tailwind CSS**, quindi puoi modificarla come un normale progetto front-end.
 
@@ -298,45 +298,85 @@ Puoi verificare la logica su file finti, senza toccare nulla di reale:
 ```
 fidati/
 ├── fidati.command          launcher (doppio clic)
+├── features.json           quali pannelli sono accesi
 ├── README.md
 ├── index.html
 ├── vite.config.js
 ├── package.json
 ├── src/                    ── INTERFACCIA (React + Tailwind) ──
 │   ├── main.jsx
-│   ├── App.jsx             schermata, stato, flusso "Fidati di me"
+│   ├── App.jsx             guscio: intestazione, schede, colonna dei dischi
 │   ├── index.css           colori e font (blocco @theme di Tailwind 4)
+│   ├── panels/             un file per pannello
+│   │   ├── index.js        registro dei pannelli (titolo, sottotitolo, colonna dischi…)
+│   │   ├── Pulizia.jsx     analisi, gruppi, “Fidati di me”
+│   │   ├── Riorganizza.jsx
+│   │   ├── Cronologia.jsx
+│   │   └── Trasferimento.jsx
 │   ├── components/
-│   │   ├── GroupCard.jsx   un gruppo con l'elenco delle voci
+│   │   ├── GroupCard.jsx   Pulizia: un gruppo con l'elenco delle voci
 │   │   ├── ConfirmDialog.jsx
-│   │   ├── Sidebar.jsx     scelta del disco e cartelle escluse
-│   │   ├── Organizer.jsx   sezione Riorganizza (impostazioni, anteprima, smistamento)
-│   │   ├── ProjectCard.jsx un progetto proposto, con cliente, film/serie e lavorazione modificabili
-│   │   ├── Rubrica.jsx     clienti, sigle e film/serie riconosciuti
-│   │   ├── History.jsx     sezione Cronologia e ripristino
-│   │   ├── LockupView.jsx  lockup: clienti, progetti, archivio, impostazioni
-│   │   ├── LockupEditor.jsx editor di un lockup ed esportazione PNG
+│   │   ├── Sidebar.jsx     scelta del disco e cartelle escluse (comune)
+│   │   ├── Organizer.jsx   Riorganizza: impostazioni, anteprima, smistamento
+│   │   ├── ProjectCard.jsx Riorganizza: un progetto proposto
+│   │   ├── Rubrica.jsx     Riorganizza: clienti, sigle e film/serie
+│   │   ├── History.jsx     Cronologia e ripristino
+│   │   ├── TransferView.jsx Trasferimento ordinato
+│   │   ├── LockupView.jsx  Lockup: clienti, progetti, archivio, impostazioni
+│   │   ├── LockupEditor.jsx Lockup: editor ed esportazione PNG
 │   │   └── UpdateBanner.jsx
 │   └── lib/
 │       ├── api.js          ponte verso il sistema + dati di esempio
-│       ├── formats.js      formati, safe area e regole di posizionamento
-│       ├── compose.js      misura e disegno dei lockup (anteprima = PNG)
+│       ├── formats.js      Lockup: formati, safe area e regole di posizionamento
+│       ├── compose.js      Lockup: misura e disegno (anteprima = PNG)
 │       └── format.js       formattazione di byte e percorsi
 └── electron/               ── SISTEMA (Node) ──
-    ├── main.cjs            finestra e comunicazione con l'interfaccia
+    ├── main.cjs            finestra, comandi comuni (dischi, cartelle), aggiornamenti
+    ├── core.cjs            servizi condivisi: impostazioni, finestra, Cronologia, operazioni in corso
     ├── preload.cjs         funzioni esposte a React (window.fidati)
-    ├── scanner.cjs         analisi ed eliminazione (un disco alla volta)
+    ├── features/           un modulo per pannello: registra solo i suoi comandi
+    │   ├── index.cjs       elenco dei moduli e lettura di features.json
+    │   ├── pulizia.cjs
+    │   ├── riorganizza.cjs (con la Rubrica)
+    │   ├── cronologia.cjs
+    │   ├── trasferimento.cjs
+    │   └── lockup.cjs
+    ├── scanner.cjs         Pulizia: analisi ed eliminazione (un disco alla volta)
+    ├── categories.cjs      Pulizia: gruppi, estensioni, regole Adobe
     ├── disks.cjs           dischi collegati e cartelle proposte
     ├── updater.cjs         aggiornamento da GitHub Releases
-    ├── categories.cjs      gruppi, estensioni, regole Adobe
     ├── organizer.cjs       Riorganizza: riconoscimento progetti e spostamenti
-    ├── organizer-rules.cjs struttura delle cartelle, estensioni e parole chiave
-    ├── rubrica.cjs         rubrica, legenda delle sigle e lettura della nomenclatura
-    ├── metadata.cjs        titolo e parole chiave XMP, titolo dei PDF
+    ├── organizer-rules.cjs Riorganizza: struttura delle cartelle, estensioni e parole chiave
+    ├── rubrica.cjs         Riorganizza: rubrica, sigle e nomenclatura
+    ├── metadata.cjs        Riorganizza: titolo e parole chiave XMP, titolo dei PDF
     ├── journal.cjs         Cronologia: registro persistente e ripristino
-    ├── lockup.cjs          archivio lockup (cartella o Supabase)
-    └── selftest.cjs        test su file finti
+    ├── transfer.cjs        Trasferimento: struttura, piano e copia
+    ├── lockup.cjs          Lockup: archivio (cartella o Supabase)
+    ├── selftest.cjs        test su file finti
+    ├── lockup-selftest.cjs test dell'archivio lockup e delle regole
+    └── panels-selftest.cjs test dell'architettura a pannelli
 ```
+
+### Pannelli: accendere, spegnere, togliere
+
+Ogni sezione dell'app è un **pannello** indipendente, con due metà:
+
+- **interfaccia**: una voce in `src/panels/index.js` e i suoi componenti;
+- **sistema**: un modulo in `electron/features/<nome>.cjs` che registra solo i suoi comandi.
+
+Quello che serve a più pannelli (dischi, cartelle escluse, impostazioni, registri della Cronologia, il blocco "operazione in corso") sta nel nucleo: `src/App.jsx` ed `electron/core.cjs`. Nessun pannello importa un altro pannello: si coordinano solo per nome (es. la Pulizia non parte mentre è in corso `riorganizza`), quindi uno spento non dà fastidio agli altri.
+
+**Spegnere** un pannello: in `features.json` metti `false`, poi rifai la build (`./fidati.command` lo fa da solo, oppure push su `build`).
+
+```json
+{ "pulizia": true, "riorganizza": true, "cronologia": true, "trasferimento": true, "lockup": false }
+```
+
+La scheda sparisce e il suo modulo di sistema non viene nemmeno caricato: i suoi comandi non esistono (per Lockup, anche nessun collegamento a Supabase). Un nome assente da `features.json` vale "acceso". I dati restano dove sono: riaccendendolo li ritrovi.
+
+**Togliere del tutto** un pannello: spegnilo, poi cancella la sua voce in `src/panels/index.js` e in `electron/features/index.cjs`, il suo modulo in `electron/features/`, i suoi componenti e la sua chiave in `features.json`. Le funzioni corrispondenti in `electron/preload.cjs` puoi lasciarle o toglierle. `npm test` (in `panels-selftest.cjs`) controlla che i due registri e `features.json` restino allineati.
+
+**Aggiungere** un pannello: una voce in `src/panels/index.js`, un modulo in `electron/features/`, una riga in `electron/features/index.cjs`, una chiave in `features.json`. Ogni pannello riceve dal guscio `active`, `disk`, `disks`, `excludedKey`, `setBusy`, `go(id)` e due punti (`headerSlot`, `footerSlot`) in cui mostrare pulsanti nell'intestazione o una barra in fondo.
 
 ### Lavorare sull'interfaccia
 
@@ -353,7 +393,8 @@ In alternativa `npm run dev` e apri `http://localhost:5173` nel browser: lì l'i
 | Voglio… | Dove |
 | --- | --- |
 | Cambiare colori e font | `src/index.css`, blocco `@theme` |
-| Cambiare testi e layout | `src/App.jsx` e `src/components/` |
+| Cambiare testi e layout | `src/App.jsx`, `src/panels/` e `src/components/` |
+| Spegnere o riaccendere una sezione | `features.json` (vedi [Pannelli](#pannelli-accendere-spegnere-togliere)) |
 | Aggiungere un gruppo o un'estensione | `electron/categories.cjs` (`GROUPS`, `EXT_GROUP`) |
 | Spostare un gruppo tra verde / arancione / rosso | campo `level` in `GROUPS` |
 | Aggiungere una cartella da pulire | `electron/scanner.cjs`: aggiungila all'analisi **e** a `LIBRARY_ALLOWED`, altrimenti il controllo di sicurezza la rifiuta |

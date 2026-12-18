@@ -53,7 +53,7 @@ case "$1" in
 esac
 
 # Ricostruisco l'interfaccia solo se qualcosa è cambiato.
-if [ ! -f dist/index.html ] || [ -n "$(find src index.html vite.config.js package.json -newer dist/index.html -print -quit 2>/dev/null)" ]; then
+if [ ! -f dist/index.html ] || [ -n "$(find src index.html vite.config.js package.json features.json -newer dist/index.html -print -quit 2>/dev/null)" ]; then
   echo "→ Preparo l'interfaccia…"
   npm run build --silent || fail "Build dell'interfaccia non riuscita: guarda l'errore qui sopra."
 fi

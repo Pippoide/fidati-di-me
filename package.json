@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "vite build",
     "start": "electron .",
-    "test": "node electron/selftest.cjs && node electron/lockup-selftest.cjs",
+    "test": "node electron/selftest.cjs && node electron/lockup-selftest.cjs && node electron/panels-selftest.cjs",
     "dist": "vite build && electron-builder --mac --arm64 --x64 --publish never"
   },
   "devDependencies": {
@@ -32,6 +32,8 @@
       "electron/**",
       "!electron/selftest.cjs",
       "!electron/lockup-selftest.cjs",
+      "!electron/panels-selftest.cjs",
+      "features.json",
       "package.json"
     ],
     "directories": {

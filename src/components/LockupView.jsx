@@ -470,7 +470,6 @@ export default function LockupView() {
 
       {/* ── contenuto ── */}
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden px-8 py-6">
-        {api.isMock && <Notice kind="muted">Anteprima nel browser: l’archivio è finto e si azzera ricaricando la pagina.</Notice>}
         {error && (
           <Notice kind="error" onClose={() => setError(null)}>
             {error}
